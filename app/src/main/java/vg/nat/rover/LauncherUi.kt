@@ -1,8 +1,6 @@
 package vg.nat.rover
 
 import android.content.pm.LauncherActivityInfo
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,7 +40,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -105,10 +107,38 @@ internal fun Home(pages: List<List<String>>, currentPage: Int, apps: List<Launch
 private fun PinnedLabel(app: LauncherActivityInfo, settings: AppSettings, onLaunch: (LauncherActivityInfo) -> Unit,
     onMenu: (LauncherActivityInfo) -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    BasicText(app.displayLabel(settings), modifier.clip(RoundedCornerShape(4.dp))
-        .pressable(onLongClick = { onMenu(app) }) { onLaunch(app) }.padding(vertical = 4.dp),
-        maxLines = 1, overflow = TextOverflow.Ellipsis,
-        style = TextStyle(color = palette.foreground, fontSize = 28.sp))
+    val spec = settings.fonts.getValue(TextElement.PINNED)
+    val overrideMode = settings.iconModes[app.key()]
+    val display = if (overrideMode == "none") "text" else settings.displayModes[app.key()] ?: settings.pinnedDisplay
+    val iconMode = if (display == "image") "custom" else overrideMode ?: settings.iconMode
+    val icon = if (display == "text") null else appIcon(app, settings, iconMode, settings.pinnedIconSizeDp)
+    val label = applyTextCase(app.displayLabel(settings), spec.letterCase, LocalConfiguration.current.locales[0])
+    Row(modifier.clip(RoundedCornerShape(4.dp)).semantics {
+        if (display == "icon" || display == "image") contentDescription = label
+    }.pressable(onLongClick = { onMenu(app) }) { onLaunch(app) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (icon != null) Image(icon, contentDescription = null, Modifier.size(settings.pinnedIconSizeDp.dp))
+        if (display == "text" || display == "iconText" || icon == null) {
+            BasicText(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = roverTextStyle(spec, palette.foreground))
+        }
+    }
+}
+
+@Composable
+private fun appIcon(app: LauncherActivityInfo, settings: AppSettings, mode: String, sizeDp: Int): androidx.compose.ui.graphics.ImageBitmap? {
+    val application = LocalContext.current.applicationContext as RoverApplication
+    val size = with(LocalDensity.current) { sizeDp.dp.roundToPx() }.coerceAtLeast(1)
+    val image = settings.customImages[app.key()]
+    val file = image?.let(application.assets::resolve)
+    val assetVersion = if (file?.isFile == true) file.lastModified() else 0L
+    val tint = when (settings.iconTint) {
+        "accent" -> LocalPalette.current.accent.toArgb()
+        "foreground" -> LocalPalette.current.foreground.toArgb()
+        else -> android.graphics.Color.parseColor(settings.iconTint)
+    }
+    return remember(app, mode, settings.monochromeFallback, tint, size, image, assetVersion) {
+        runCatching { application.icons.load(app, mode, settings.monochromeFallback, tint, size, image)?.asImageBitmap() }.getOrNull()
+    }
 }
 
 @Composable
@@ -161,24 +191,19 @@ internal fun Drawer(apps: List<LauncherActivityInfo>, page: Int, settings: AppSe
 private fun AppCell(app: LauncherActivityInfo, settings: AppSettings, onLaunch: (LauncherActivityInfo) -> Unit,
     onMenu: (LauncherActivityInfo) -> Unit) {
     val palette = LocalPalette.current
-    val icon = remember(app) {
-        runCatching {
-            val drawable = app.getBadgedIcon(0)
-            val bitmap = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
-            drawable.setBounds(0, 0, bitmap.width, bitmap.height)
-            drawable.draw(Canvas(bitmap))
-            bitmap.asImageBitmap()
-        }.getOrNull()
-    }
+    val iconMode = settings.iconModes[app.key()] ?: settings.iconMode
+    val icon = if (settings.cell == "text") null else appIcon(app, settings, iconMode, settings.drawerIconSizeDp)
+    val spec = settings.fonts.getValue(TextElement.DRAWER)
+    val label = applyTextCase(app.displayLabel(settings), spec.letterCase, LocalConfiguration.current.locales[0])
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
-            .semantics { if (settings.cell == "icon") contentDescription = app.displayLabel(settings) }
+            .semantics { if (settings.cell == "icon") contentDescription = label }
             .pressable(onLongClick = { onMenu(app) }) { onLaunch(app) }.padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         if (settings.cell != "text" && icon != null) Image(icon, contentDescription = null, Modifier.size(settings.drawerIconSizeDp.dp).aspectRatio(1f))
-        if (settings.cell != "icon" || icon == null) BasicText(app.displayLabel(settings), Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = palette.foreground, fontSize = 16.sp, textAlign = TextAlign.Center))
+        if (settings.cell != "icon" || icon == null) BasicText(label, Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = roverTextStyle(spec, palette.foreground, TextAlign.Center))
     }
 }
 

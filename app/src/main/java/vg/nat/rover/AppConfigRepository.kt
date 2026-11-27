@@ -13,10 +13,26 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+internal enum class TextElement(val key: String, val defaultSize: Int, val defaultCase: String = "asIs") {
+    PINNED("pinned", 28), DRAWER("drawer", 16), SEARCH("search", 18), STATUS("status", 16), INDEX("index", 14, "upper")
+}
+
+internal enum class TypographyField(val key: String) {
+    FONT("font"), SIZE("sizeSp"), WEIGHT("weight"), ITALIC("italic"), LETTER_SPACING("letterSpacingEm"), CASE("case")
+}
+
+internal enum class AppOverrideField(val key: String) { ICON_MODE("iconMode"), CUSTOM_IMAGE("customImage"), DISPLAY("display") }
+
+internal data class TextSpec(
+    val font: String? = null, val sizeSp: Int, val weight: Int = 400, val italic: Boolean = false,
+    val letterSpacingEm: Float = 0f, val letterCase: String = "asIs"
+)
 
 internal data class AppSettings(
     val pinnedPages: List<List<String>> = listOf(emptyList()),
@@ -40,7 +56,18 @@ internal data class AppSettings(
     val pressedFeedback: String = "invert",
     val swipeThresholdDp: Int = 64,
     val pageNextKeys: List<Int> = listOf(93),
-    val pagePrevKeys: List<Int> = listOf(92)
+    val pagePrevKeys: List<Int> = listOf(92),
+    val fonts: Map<TextElement, TextSpec> = TextElement.entries.associateWith { TextSpec(sizeSp = it.defaultSize, letterCase = it.defaultCase) },
+    val pinnedDisplay: String = "text",
+    val pinnedIconSizeDp: Int = 48,
+    val iconMode: String = "monochrome",
+    val monochromeFallback: String = "grayscale",
+    val iconTint: String = "foreground",
+    val iconModes: Map<String, String> = emptyMap(),
+    val customImages: Map<String, String> = emptyMap(),
+    val displayModes: Map<String, String> = emptyMap(),
+    val backgroundType: String = "solid",
+    val backgroundOptions: BackgroundOptions = BackgroundOptions()
 )
 
 internal enum class SettingKey(val path: List<String>) {
@@ -62,7 +89,21 @@ internal enum class SettingKey(val path: List<String>) {
     PRESSED_FEEDBACK(listOf("theme", "colors", "pressedFeedback")),
     SWIPE_THRESHOLD(listOf("input", "swipeThresholdDp")),
     PAGE_NEXT_KEYS(listOf("input", "pageNextKeys")),
-    PAGE_PREV_KEYS(listOf("input", "pagePrevKeys"))
+    PAGE_PREV_KEYS(listOf("input", "pagePrevKeys")),
+    PINNED_DISPLAY(listOf("theme", "pinned", "display")),
+    PINNED_ICON_SIZE(listOf("theme", "pinned", "iconSizeDp")),
+    ICON_MODE(listOf("theme", "icons", "mode")),
+    ICON_FALLBACK(listOf("theme", "icons", "monochromeFallback")),
+    ICON_TINT(listOf("theme", "icons", "tint")),
+    BACKGROUND_TYPE(listOf("theme", "background", "type")),
+    BACKGROUND_IMAGE(listOf("theme", "background", "image")),
+    BACKGROUND_FIT(listOf("theme", "background", "fit")),
+    BOOST_ENABLED(listOf("theme", "background", "boost", "enabled")),
+    BOOST_SATURATION(listOf("theme", "background", "boost", "saturation")),
+    BOOST_CONTRAST(listOf("theme", "background", "boost", "contrast")),
+    POSTERIZE_LEVELS(listOf("theme", "background", "boost", "posterizeLevels")),
+    SCRIM_COLOR(listOf("theme", "background", "scrim", "color")),
+    SCRIM_OPACITY(listOf("theme", "background", "scrim", "opacity"))
 }
 
 internal class AppConfigRepository(private val file: File) {
@@ -80,13 +121,34 @@ internal class AppConfigRepository(private val file: File) {
 
     fun update(transform: (AppSettings) -> AppSettings) = write(transform, emptyMap())
 
-    fun updateSetting(key: SettingKey, value: kotlinx.serialization.json.JsonElement) {
-        fun replace(root: JsonObject, path: List<String>): JsonObject {
-            val name = path.first()
-            val child = if (path.size == 1) value else replace(root[name] as? JsonObject ?: JsonObject(emptyMap()), path.drop(1))
-            return JsonObject(root + (name to child))
+    fun updateSetting(key: SettingKey, value: kotlinx.serialization.json.JsonElement) = updateSettings(mapOf(key to value))
+
+    fun updateSettings(values: Map<SettingKey, kotlinx.serialization.json.JsonElement>) {
+        val next = values.entries.fold(document) { root, (key, value) -> replacePath(root, key.path, value) }
+        write({ parseApps(next) }, emptyMap(), next)
+    }
+
+    fun updateFont(element: TextElement, field: TypographyField, value: kotlinx.serialization.json.JsonElement) =
+        updatePath(listOf("theme", "fonts", element.key, field.key), value)
+
+    fun updateAppOverride(key: String, field: AppOverrideField, value: kotlinx.serialization.json.JsonElement) =
+        updateAppOverrides(key, mapOf(field to value))
+
+    fun updateAppOverrides(key: String, values: Map<AppOverrideField, kotlinx.serialization.json.JsonElement>) {
+        val next = values.entries.fold(document) { root, (field, value) ->
+            replacePath(root, listOf("apps", "overrides", key, field.key), value)
         }
-        val nextDocument = replace(document, key.path)
+        write({ parseApps(next) }, emptyMap(), next)
+    }
+
+    private fun replacePath(root: JsonObject, path: List<String>, value: kotlinx.serialization.json.JsonElement): JsonObject {
+        val name = path.first()
+        val child = if (path.size == 1) value else replacePath(root[name] as? JsonObject ?: JsonObject(emptyMap()), path.drop(1), value)
+        return JsonObject(root + (name to child))
+    }
+
+    private fun updatePath(path: List<String>, value: kotlinx.serialization.json.JsonElement) {
+        val nextDocument = replacePath(document, path, value)
         write({ parseApps(nextDocument) }, emptyMap(), nextDocument)
     }
 
@@ -161,6 +223,11 @@ internal class AppConfigRepository(private val file: File) {
         val drawer = theme?.get("drawer") as? JsonObject
         val colors = theme?.get("colors") as? JsonObject
         val input = root["input"] as? JsonObject
+        val icons = theme?.get("icons") as? JsonObject
+        val backgroundSettings = theme?.get("background") as? JsonObject
+        val fontSettings = theme?.get("fonts") as? JsonObject
+        val boost = backgroundSettings?.get("boost") as? JsonObject
+        val scrim = backgroundSettings?.get("scrim") as? JsonObject
         fun JsonObject?.string(name: String, default: String, allowed: Set<String>): String =
             this?.get(name)?.jsonPrimitive?.contentOrNull?.takeIf { it in allowed } ?: default
         fun JsonObject?.number(name: String, default: Int, range: IntRange): Int =
@@ -184,6 +251,20 @@ internal class AppConfigRepository(private val file: File) {
         val labels = overrides.mapNotNull { (key, value) ->
             (value as? JsonObject)?.get("label")?.jsonPrimitive?.contentOrNull?.let { key to it }
         }.toMap()
+        fun overrideValues(field: String): Map<String, String> = overrides.mapNotNull { (key, value) ->
+            (value as? JsonObject)?.get(field)?.jsonPrimitive?.contentOrNull?.let { key to it }
+        }.toMap()
+        val fonts = TextElement.entries.associateWith { element ->
+            val font = fontSettings?.get(element.key) as? JsonObject
+            TextSpec(
+                font = font?.get("font")?.jsonPrimitive?.contentOrNull,
+                sizeSp = font.number("sizeSp", element.defaultSize, 8..96),
+                weight = font.number("weight", 400, 100..900),
+                italic = font?.get("italic")?.jsonPrimitive?.booleanOrNull ?: false,
+                letterSpacingEm = font?.get("letterSpacingEm")?.jsonPrimitive?.floatOrNull?.coerceIn(-0.5f, 0.5f) ?: 0f,
+                letterCase = font.string("case", element.defaultCase, setOf("asIs", "lower", "upper", "title"))
+            )
+        }
         return AppSettings(
             pinnedPages = reflowPinnedPages(pages, itemsPerPage), hidden = hidden, labels = labels,
             side = side, alignment = alignment, itemsPerPage = itemsPerPage,
@@ -198,7 +279,25 @@ internal class AppConfigRepository(private val file: File) {
             accent = colors.color("accent", "#000000"),
             pressedFeedback = colors.string("pressedFeedback", "invert", setOf("none", "invert")),
             swipeThresholdDp = input.number("swipeThresholdDp", 64, 16..256),
-            pageNextKeys = input.keys("pageNextKeys", listOf(93)), pagePrevKeys = input.keys("pagePrevKeys", listOf(92))
+            pageNextKeys = input.keys("pageNextKeys", listOf(93)), pagePrevKeys = input.keys("pagePrevKeys", listOf(92)),
+            fonts = fonts,
+            pinnedDisplay = pinned.string("display", "text", setOf("text", "icon", "iconText")),
+            pinnedIconSizeDp = pinned.number("iconSizeDp", 48, 16..128),
+            iconMode = icons.string("mode", "monochrome", setOf("original", "grayscale", "monochrome")),
+            monochromeFallback = icons.string("monochromeFallback", "grayscale", setOf("original", "grayscale")),
+            iconTint = icons?.get("tint")?.jsonPrimitive?.contentOrNull?.takeIf { it == "foreground" || it == "accent" || it.matches(Regex("#[0-9a-fA-F]{6}")) } ?: "foreground",
+            iconModes = overrideValues("iconMode"), customImages = overrideValues("customImage"), displayModes = overrideValues("display"),
+            backgroundType = backgroundSettings.string("type", "solid", setOf("solid", "image")),
+            backgroundOptions = BackgroundOptions(
+                image = backgroundSettings?.get("image")?.jsonPrimitive?.contentOrNull,
+                fit = backgroundSettings.string("fit", "fill", setOf("fill", "fit", "center")),
+                boostEnabled = boost?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true,
+                saturation = boost?.get("saturation")?.jsonPrimitive?.floatOrNull?.coerceIn(0f, 3f) ?: 1.4f,
+                contrast = boost?.get("contrast")?.jsonPrimitive?.floatOrNull?.coerceIn(0f, 3f) ?: 1.2f,
+                posterizeLevels = boost.number("posterizeLevels", 0, 0..16).let { if (it < 2) 0 else it },
+                scrimColor = scrim.color("color", "#FFFFFF"),
+                scrimOpacity = scrim?.get("opacity")?.jsonPrimitive?.floatOrNull?.coerceIn(0f, 1f) ?: 0f
+            )
         )
     }
 }

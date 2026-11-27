@@ -50,6 +50,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private data class Choice(val label: String, val value: JsonElement)
 private data class Choices(val title: String, val key: SettingKey, val choices: List<Choice>)
+private data class FontChoices(val title: String, val element: TextElement, val field: TypographyField, val choices: List<Choice>)
 private fun choices(vararg values: Pair<String, JsonElement>) = values.map { Choice(it.first, it.second) }
 private fun strings(vararg values: Pair<String, String>) = choices(*values.map { it.first to JsonPrimitive(it.second) }.toTypedArray())
 private fun numbers(range: IntRange) = range.map { Choice(it.toString(), JsonPrimitive(it)) }
@@ -57,9 +58,14 @@ private fun numbers(range: IntRange) = range.map { Choice(it.toString(), JsonPri
 @Composable
 internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityInfo>,
     onUpdate: (SettingKey, JsonElement) -> Unit, onUnhide: (String) -> Unit,
-    onRename: (String, String) -> Unit, onClose: () -> Unit) {
+    onRename: (String, String) -> Unit, onClose: () -> Unit,
+    onFontUpdate: (TextElement, TypographyField, JsonElement) -> Unit, onImportFont: (TextElement) -> Unit,
+    onImportBackground: () -> Unit) {
     var section by remember { mutableStateOf<String?>(null) }
     var options by remember { mutableStateOf<Choices?>(null) }
+    var fontOptions by remember { mutableStateOf<FontChoices?>(null) }
+    var fontElement by remember { mutableStateOf<TextElement?>(null) }
+    var choosingFont by remember { mutableStateOf(false) }
     var editingColor by remember { mutableStateOf<SettingKey?>(null) }
     var capturing by remember { mutableStateOf<SettingKey?>(null) }
     var captureError by remember { mutableStateOf<String?>(null) }
@@ -72,6 +78,9 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
     BackHandler {
         when {
             renamingApp != null -> renamingApp = null
+            choosingFont -> choosingFont = false
+            fontOptions != null -> fontOptions = null
+            fontElement != null -> fontElement = null
             editingColor != null -> editingColor = null
             options != null -> options = null
             capturing != null -> { capturing = null; captureError = null }
@@ -96,14 +105,14 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(if (section == null) "Close" else "‹ Settings", Modifier.clip(RoundedCornerShape(6.dp))
-                    .pressable { if (section == null) onClose() else if (section == "Hidden apps" || section == "App names") section = "Apps" else section = null }.padding(10.dp),
+                    .pressable { if (fontElement != null) fontElement = null else if (section == null) onClose() else if (section == "Hidden apps" || section == "App names") section = "Apps" else section = null }.padding(10.dp),
                     style = TextStyle(color = palette.foreground, fontSize = 16.sp))
-                BasicText(section ?: "Settings", Modifier.padding(start = 16.dp),
+                BasicText(fontElement?.key?.replaceFirstChar { it.uppercase() } ?: section ?: "Settings", Modifier.padding(start = 16.dp),
                     style = TextStyle(color = palette.foreground, fontSize = 22.sp, fontWeight = FontWeight.Medium))
             }
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).height(1.dp).background(palette.foreground))
             when (section) {
-                null -> listOf("Layout", "Drawer", "Colors", "Input", "Apps").forEach { name ->
+                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Input", "Apps").forEach { name ->
                     SettingsRow(name, "›") { section = name }
                 }
                 "Layout" -> {
@@ -115,6 +124,14 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     SettingsRow("Item spacing", "${settings.itemSpacingDp} dp") { options = Choices("Item spacing", SettingKey.ITEM_SPACING, numbers(0..8).map { Choice("${it.label.toInt() * 8} dp", JsonPrimitive(it.label.toInt() * 8)) }) }
                     SettingsRow("Edge padding", "${settings.edgePaddingDp} dp") { options = Choices("Edge padding", SettingKey.EDGE_PADDING, numbers(0..8).map { Choice("${it.label.toInt() * 8} dp", JsonPrimitive(it.label.toInt() * 8)) }) }
                     SettingsRow("Page dots", if (settings.pageDotsVisible) "On" else "Off") { onUpdate(SettingKey.PAGE_DOTS, JsonPrimitive(!settings.pageDotsVisible)) }
+                    SettingsRow("Pinned display", settings.pinnedDisplay) { options = Choices("Pinned display", SettingKey.PINNED_DISPLAY,
+                        strings("Text" to "text", "Icon" to "icon", "Icon and text" to "iconText")) }
+                    SettingsRow("Pinned icon size", "${settings.pinnedIconSizeDp} dp") { options = Choices("Pinned icon size", SettingKey.PINNED_ICON_SIZE,
+                        (2..10).map { Choice("${it * 8} dp", JsonPrimitive(it * 8)) }) }
+                    SettingsRow("Pinned text size", "${settings.fonts.getValue(TextElement.PINNED).sizeSp} sp") {
+                        fontOptions = FontChoices("Pinned text size", TextElement.PINNED, TypographyField.SIZE,
+                            (3..16).map { Choice("${it * 4} sp", JsonPrimitive(it * 4)) })
+                    }
                 }
                 "Drawer" -> {
                     SettingsRow("Open gesture", settings.drawerGesture.name.lowercase()) { options = Choices("Open gesture", SettingKey.DRAWER_GESTURE,
@@ -128,6 +145,29 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     SettingsRow("Page indicator", settings.pageIndicator) { options = Choices("Page indicator", SettingKey.PAGE_INDICATOR,
                         strings("None" to "none", "Text" to "text", "Dots" to "dots")) }
                 }
+                "Typography" -> {
+                    val element = fontElement
+                    if (element == null) TextElement.entries.forEach { item ->
+                        SettingsRow(item.key.replaceFirstChar { it.uppercase() }, "›") { fontElement = item }
+                    } else {
+                        val spec = settings.fonts.getValue(element)
+                        val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as RoverApplication
+                        val fontFile = spec.font?.let(application.assets::resolve)
+                        val version = if (fontFile?.isFile == true) fontFile.lastModified() else 0L
+                        val available = remember(spec.font, version) { spec.font == null || application.assets.loadFont(spec.font) != null }
+                        val fontLabel = when { spec.font == null -> "System"; available -> "Imported"; else -> "Missing or invalid" }
+                        SettingsRow("Font", fontLabel) { choosingFont = true }
+                        SettingsRow("Size", "${spec.sizeSp} sp") { fontOptions = FontChoices("Size", element, TypographyField.SIZE,
+                            (3..16).map { Choice("${it * 4} sp", JsonPrimitive(it * 4)) }) }
+                        SettingsRow("Weight", spec.weight.toString()) { fontOptions = FontChoices("Weight", element, TypographyField.WEIGHT,
+                            (1..9).map { Choice("${it * 100}", JsonPrimitive(it * 100)) }) }
+                        SettingsRow("Italic", if (spec.italic) "On" else "Off") { onFontUpdate(element, TypographyField.ITALIC, JsonPrimitive(!spec.italic)) }
+                        SettingsRow("Letter spacing", "${spec.letterSpacingEm} em") { fontOptions = FontChoices("Letter spacing", element, TypographyField.LETTER_SPACING,
+                            (-5..5).map { val spacing = it / 50f; Choice("$spacing em", JsonPrimitive(spacing)) }) }
+                        SettingsRow("Case", spec.letterCase) { fontOptions = FontChoices("Case", element, TypographyField.CASE,
+                            strings("As written" to "asIs", "Lowercase" to "lower", "Uppercase" to "upper", "Title case" to "title")) }
+                    }
+                }
                 "Colors" -> {
                     fun colorChoices(title: String, key: SettingKey) {
                         options = Choices(title, key, strings("White" to "#FFFFFF", "Black" to "#000000", "Red" to "#C00000",
@@ -139,6 +179,40 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     SettingsRow("Press feedback", settings.pressedFeedback) { options = Choices("Press feedback", SettingKey.PRESSED_FEEDBACK,
                         strings("Invert" to "invert", "None" to "none")) }
                 }
+                "Background" -> {
+                    val background = settings.backgroundOptions
+                    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as RoverApplication
+                    val file = background.image?.let(application.assets::resolve)
+                    val version = if (file?.isFile == true) file.lastModified() else 0L
+                    val valid = remember(background.image, version) { application.assets.isValidImage(background.image) }
+                    val imageLabel = when { background.image == null -> "None"; valid -> "Imported"; else -> "Missing or invalid" }
+                    SettingsRow("Background type", settings.backgroundType) { options = Choices("Background type", SettingKey.BACKGROUND_TYPE,
+                        strings("Solid" to "solid", "Image" to "image")) }
+                    SettingsRow("Choose image", imageLabel) { onImportBackground() }
+                    SettingsRow("Image fit", background.fit) { options = Choices("Image fit", SettingKey.BACKGROUND_FIT,
+                        strings("Fill" to "fill", "Fit" to "fit", "Center" to "center")) }
+                    SettingsRow("Boost", if (background.boostEnabled) "On" else "Off") { onUpdate(SettingKey.BOOST_ENABLED, JsonPrimitive(!background.boostEnabled)) }
+                    SettingsRow("Saturation", background.saturation.toString()) { options = Choices("Saturation", SettingKey.BOOST_SATURATION,
+                        listOf(0f, 0.5f, 1f, 1.2f, 1.4f, 1.6f, 2f, 2.5f, 3f).map { Choice(it.toString(), JsonPrimitive(it)) }) }
+                    SettingsRow("Contrast", background.contrast.toString()) { options = Choices("Contrast", SettingKey.BOOST_CONTRAST,
+                        listOf(0.5f, 0.8f, 1f, 1.2f, 1.4f, 1.6f, 2f, 2.5f, 3f).map { Choice(it.toString(), JsonPrimitive(it)) }) }
+                    SettingsRow("Posterize", if (background.posterizeLevels == 0) "Off" else background.posterizeLevels.toString()) {
+                        options = Choices("Posterize", SettingKey.POSTERIZE_LEVELS,
+                            listOf(0, 2, 3, 4, 6, 8, 16).map { Choice(if (it == 0) "Off" else it.toString(), JsonPrimitive(it)) })
+                    }
+                    SettingsRow("Overlay color", background.scrimColor) { options = Choices("Overlay color", SettingKey.SCRIM_COLOR,
+                        strings("White" to "#FFFFFF", "Black" to "#000000", "Red" to "#C00000", "Blue" to "#0047AB", "Green" to "#006B3C", "Yellow" to "#FFDB00")) }
+                    SettingsRow("Overlay opacity", "${(background.scrimOpacity * 100).toInt()}%") { options = Choices("Overlay opacity", SettingKey.SCRIM_OPACITY,
+                        listOf(0f, 0.25f, 0.5f, 0.75f, 1f).map { Choice("${(it * 100).toInt()}%", JsonPrimitive(it)) }) }
+                }
+                "Icons" -> {
+                    SettingsRow("Icon mode", settings.iconMode) { options = Choices("Icon mode", SettingKey.ICON_MODE,
+                        strings("Original" to "original", "Grayscale" to "grayscale", "Monochrome" to "monochrome")) }
+                    SettingsRow("Monochrome fallback", settings.monochromeFallback) { options = Choices("Monochrome fallback", SettingKey.ICON_FALLBACK,
+                        strings("Original" to "original", "Grayscale" to "grayscale")) }
+                    SettingsRow("Tint", settings.iconTint) { options = Choices("Tint", SettingKey.ICON_TINT,
+                        strings("Foreground" to "foreground", "Accent" to "accent")) }
+                }
                 "Input" -> {
                     SettingsRow("Swipe threshold", "${settings.swipeThresholdDp} dp") { options = Choices("Swipe threshold", SettingKey.SWIPE_THRESHOLD,
                         (2..16).map { Choice("${it * 16} dp", JsonPrimitive(it * 16)) }) }
@@ -146,6 +220,12 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     SettingsRow("Previous page key", settings.pagePrevKeys.joinToString()) { capturing = SettingKey.PAGE_PREV_KEYS }
                 }
                 "Apps" -> {
+                    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as RoverApplication
+                    val invalidImages = remember(settings.customImages, apps) {
+                        settings.customImages.count { (_, image) -> !application.assets.isValidImage(image) }
+                    }
+                    if (invalidImages > 0) BasicText("$invalidImages custom image(s) missing or invalid", Modifier.padding(12.dp),
+                        style = TextStyle(color = palette.foreground, fontSize = 16.sp))
                     SettingsRow("Hidden apps", settings.hidden.size.toString()) { hiddenPage = 0; section = "Hidden apps" }
                     SettingsRow("App names", apps.size.toString()) { appPage = 0; section = "App names" }
                 }
@@ -171,10 +251,10 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
         }
         options?.let { menu ->
             val actions = menu.choices.map { choice -> choice.label to { onUpdate(menu.key, choice.value); options = null } }.toMutableList()
-            if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT)) {
+            if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT, SettingKey.ICON_TINT, SettingKey.SCRIM_COLOR)) {
                 actions.add("Custom hex…" to { editingColor = menu.key; options = null })
             }
-            val swatches = if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT)) {
+            val swatches = if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT, SettingKey.SCRIM_COLOR)) {
                 menu.choices.associate { choice -> choice.label to Color(android.graphics.Color.parseColor((choice.value as JsonPrimitive).content)) }
             } else emptyMap()
             ActionOverlay(menu.title, actions, swatches) { options = null }
@@ -182,8 +262,26 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
         renamingApp?.let { app ->
             RenameOverlay(app.displayLabel(settings), { label -> onRename(app.key(), label); renamingApp = null }) { renamingApp = null }
         }
+        fontOptions?.let { menu ->
+            ActionOverlay(menu.title, menu.choices.map { choice -> choice.label to {
+                onFontUpdate(menu.element, menu.field, choice.value); fontOptions = null
+            } }) { fontOptions = null }
+        }
+        if (choosingFont && fontElement != null) {
+            val element = fontElement!!
+            ActionOverlay("Font", listOf(
+                "Import font…" to { choosingFont = false; onImportFont(element) },
+                "Use system font" to { choosingFont = false; onFontUpdate(element, TypographyField.FONT, kotlinx.serialization.json.JsonNull) }
+            )) { choosingFont = false }
+        }
         editingColor?.let { key ->
-            val value = when (key) { SettingKey.BACKGROUND -> settings.background; SettingKey.FOREGROUND -> settings.foreground; else -> settings.accent }
+            val value = when (key) {
+                SettingKey.BACKGROUND -> settings.background
+                SettingKey.FOREGROUND -> settings.foreground
+                SettingKey.ICON_TINT -> settings.iconTint.takeIf { it.startsWith("#") } ?: settings.foreground
+                SettingKey.SCRIM_COLOR -> settings.backgroundOptions.scrimColor
+                else -> settings.accent
+            }
             ColorOverlay(value, { color -> onUpdate(key, JsonPrimitive(color.uppercase())); editingColor = null }) { editingColor = null }
         }
         if (capturing != null) {

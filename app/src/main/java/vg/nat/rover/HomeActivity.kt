@@ -11,7 +11,16 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Process
 import android.view.KeyEvent
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.LocalIndication
@@ -70,11 +79,42 @@ class HomeActivity : ComponentActivity() {
     private var drawerOpen by mutableStateOf(false)
     private var page by mutableIntStateOf(0)
     private var error by mutableStateOf<String?>(null)
+    private var backgroundGeneration by mutableIntStateOf(0)
+    private var backgroundPending = false
+    private val backgroundGate = ViewTreeObserver.OnPreDrawListener { !backgroundPending }
     private var pinnedPage by mutableIntStateOf(0)
     private var menuApp by mutableStateOf<LauncherActivityInfo?>(null)
     private var menuPinned by mutableStateOf(false)
     private var renaming by mutableStateOf(false)
     private var choosingPage by mutableStateOf(false)
+    private var choosingIconMode by mutableStateOf(false)
+    private var choosingDisplay by mutableStateOf(false)
+    private var imageTarget: String? = null
+    private var imageTargetPinned = false
+    private val imports = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val key = imageTarget
+        val pinned = imageTargetPinned
+        imageTarget = null
+        if (uri != null && key != null) imports.launch {
+            try {
+                val path = importImageDocument(this@HomeActivity, uri, (application as RoverApplication).assets)
+                saveApps {
+                    val fields = mutableMapOf<AppOverrideField, kotlinx.serialization.json.JsonElement>(
+                        AppOverrideField.CUSTOM_IMAGE to JsonPrimitive(path), AppOverrideField.ICON_MODE to JsonPrimitive("custom")
+                    )
+                    if (pinned) fields[AppOverrideField.DISPLAY] = JsonPrimitive("image")
+                    config.updateAppOverrides(key, fields)
+                }
+            } catch (failure: java.io.IOException) {
+                error = failure.message ?: "Unable to import image"
+            } catch (_: SecurityException) {
+                error = "Unable to read image"
+            } catch (_: IllegalArgumentException) {
+                error = "Unable to read image"
+            }
+        }
+    }
     private var showingHidden by mutableStateOf(false)
     private var hiddenPage by mutableIntStateOf(0)
     private val callback = object : LauncherApps.Callback() {
@@ -90,6 +130,9 @@ class HomeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        imageTarget = savedInstanceState?.getString("imageTarget")
+        imageTargetPinned = savedInstanceState?.getBoolean("imageTargetPinned") ?: false
+        window.decorView.viewTreeObserver.addOnPreDrawListener(backgroundGate)
         overridePendingTransition(0, 0)
         setContent {
             CompositionLocalProvider(LocalIndication provides NoIndication) {
@@ -156,6 +199,12 @@ class HomeActivity : ComponentActivity() {
                             }
                         }
                 ) {
+                    if (!drawerOpen) HomeBackground(settings, backgroundGeneration) { generation ->
+                        if (backgroundPending && generation == backgroundGeneration) {
+                            backgroundPending = false
+                            window.decorView.invalidate()
+                        }
+                    }
                     if (drawerOpen) {
                         Drawer(drawerApps, page, settings, ::launchApp, { app -> openMenu(app, pinned = false) }) {
                             hiddenPage = 0
@@ -187,6 +236,20 @@ class HomeActivity : ComponentActivity() {
                                 }
                                 closeMenu()
                             }, onDismiss = ::closeMenu)
+                            choosingIconMode -> ActionOverlay("Icon mode", listOf(
+                                "Use global setting" to { setOverride(app.key(), AppOverrideField.ICON_MODE, JsonNull) },
+                                "Original" to { setOverride(app.key(), AppOverrideField.ICON_MODE, JsonPrimitive("original")) },
+                                "Grayscale" to { setOverride(app.key(), AppOverrideField.ICON_MODE, JsonPrimitive("grayscale")) },
+                                "Monochrome" to { setOverride(app.key(), AppOverrideField.ICON_MODE, JsonPrimitive("monochrome")) },
+                                "Text only" to { setOverride(app.key(), AppOverrideField.ICON_MODE, JsonPrimitive("none")) }
+                            )) { closeMenu() }
+                            choosingDisplay -> ActionOverlay("Display mode", listOf(
+                                "Use global setting" to { setOverride(app.key(), AppOverrideField.DISPLAY, JsonNull) },
+                                "Text" to { setOverride(app.key(), AppOverrideField.DISPLAY, JsonPrimitive("text")) },
+                                "Icon" to { setOverride(app.key(), AppOverrideField.DISPLAY, JsonPrimitive("icon")) },
+                                "Icon and text" to { setOverride(app.key(), AppOverrideField.DISPLAY, JsonPrimitive("iconText")) },
+                                "Custom image" to { setOverride(app.key(), AppOverrideField.DISPLAY, JsonPrimitive("image")) }
+                            )) { closeMenu() }
                             choosingPage -> ActionOverlay("Move to page", settings.pinnedPages.indices.map { index ->
                                 "Page ${index + 1}" to { updateApps { it.moveToPage(app.key(), index) }; closeMenu() }
                             }, onDismiss = ::closeMenu)
@@ -205,6 +268,8 @@ class HomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        backgroundPending = config.state.value.backgroundType == "image" && !drawerOpen
+        backgroundGeneration++
         launcherApps.registerCallback(callback)
         refreshApps()
     }
@@ -212,6 +277,18 @@ class HomeActivity : ComponentActivity() {
     override fun onPause() {
         launcherApps.unregisterCallback(callback)
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        imageTarget?.let { outState.putString("imageTarget", it) }
+        outState.putBoolean("imageTargetPinned", imageTargetPinned)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        window.decorView.viewTreeObserver.removeOnPreDrawListener(backgroundGate)
+        imports.cancel()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -224,6 +301,7 @@ class HomeActivity : ComponentActivity() {
     }
 
     private fun refreshApps() {
+        (application as RoverApplication).icons.clear()
         val collator = Collator.getInstance()
         apps = launcherApps.getActivityList(null, Process.myUserHandle())
             .sortedWith { a, b -> collator.compare(a.label.toString(), b.label.toString()) }
@@ -252,7 +330,12 @@ class HomeActivity : ComponentActivity() {
     private fun changePage(offset: Int) { page = movePage(page, offset, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows)) }
     private fun changePinnedPage(offset: Int) { pinnedPage = movePage(pinnedPage, offset, config.state.value.pinnedPages.size) }
     private fun openMenu(app: LauncherActivityInfo, pinned: Boolean) { menuApp = app; menuPinned = pinned }
-    private fun closeMenu() { menuApp = null; renaming = false; choosingPage = false }
+    private fun closeMenu() { menuApp = null; renaming = false; choosingPage = false; choosingIconMode = false; choosingDisplay = false }
+
+    private fun setOverride(key: String, field: AppOverrideField, value: kotlinx.serialization.json.JsonElement) {
+        saveApps { config.updateAppOverride(key, field, value) }
+        closeMenu()
+    }
 
     private fun updateApps(transform: (AppSettings) -> AppSettings) = saveApps { config.update(transform) }
 
@@ -292,11 +375,27 @@ class HomeActivity : ComponentActivity() {
             add("Move earlier" to { updateApps { it.move(key, -1) }; closeMenu() })
             add("Move later" to { updateApps { it.move(key, 1) }; closeMenu() })
             if (config.state.value.pinnedPages.size > 1) add("Move to page…" to { choosingPage = true })
+            add("Display mode…" to { choosingDisplay = true })
         } else {
             add("Pin" to { updateApps { it.pin(key) }; closeMenu() })
             add("Hide" to { updateApps { it.hide(key) }; closeMenu() })
         }
         add("Rename" to { renaming = true })
+        add("Icon mode…" to { choosingIconMode = true })
+        add("Set custom image…" to {
+            imageTarget = key
+            imageTargetPinned = menuPinned
+            closeMenu()
+            imagePicker.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
+            overridePendingTransition(0, 0)
+        })
+        if (key in config.state.value.customImages) add("Clear custom image" to {
+            val fields = mutableMapOf<AppOverrideField, kotlinx.serialization.json.JsonElement>(AppOverrideField.CUSTOM_IMAGE to JsonNull)
+            if (config.state.value.iconModes[key] == "custom") fields[AppOverrideField.ICON_MODE] = JsonNull
+            if (config.state.value.displayModes[key] == "image") fields[AppOverrideField.DISPLAY] = JsonNull
+            saveApps { config.updateAppOverrides(key, fields) }
+            closeMenu()
+        })
         add("App info" to {
             closeMenu()
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.componentName.packageName}"))
