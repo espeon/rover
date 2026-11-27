@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -18,6 +19,18 @@ import org.junit.Test
 
 class PressFeedbackTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun disabledFeedbackLeavesTheSurfaceUnchangedWhilePressed() {
+        compose.setContent {
+            CompositionLocalProvider(LocalPalette provides RoverPalette(pressedFeedback = false)) {
+                Box(Modifier.size(80.dp).background(Color.White).pressable {}.testTag("control"))
+            }
+        }
+        val control = compose.onNodeWithTag("control")
+        control.performTouchInput { down(center) }
+        assertEquals(Color.White, control.captureToImage().toPixelMap()[10, 10])
+        control.performTouchInput { up() }
+    }
 
     @Test fun pressInvertsImmediatelyAndReleaseRestoresTheSurface() {
         var clicks = 0

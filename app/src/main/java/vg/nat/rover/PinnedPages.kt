@@ -39,3 +39,35 @@ internal fun AppSettings.moveToPage(key: String, target: Int): AppSettings {
 }
 
 internal fun AppSettings.unhide(key: String): AppSettings = copy(hidden = hidden - key)
+
+internal enum class SwipeAction { OPEN, CLOSE, NEXT, PREVIOUS, NONE }
+
+internal fun swipeAction(openGesture: DrawerGesture, drawerOpen: Boolean, swipe: DrawerGesture): SwipeAction {
+    val opposite = when (openGesture) {
+        DrawerGesture.UP -> DrawerGesture.DOWN
+        DrawerGesture.DOWN -> DrawerGesture.UP
+        DrawerGesture.LEFT -> DrawerGesture.RIGHT
+        DrawerGesture.RIGHT -> DrawerGesture.LEFT
+    }
+    if (!drawerOpen && swipe == openGesture) return SwipeAction.OPEN
+    if (drawerOpen && swipe == opposite) return SwipeAction.CLOSE
+    return when (pagingAxis(openGesture)) {
+        GestureAxis.HORIZONTAL -> when (swipe) {
+            DrawerGesture.LEFT -> SwipeAction.NEXT
+            DrawerGesture.RIGHT -> SwipeAction.PREVIOUS
+            else -> SwipeAction.NONE
+        }
+        GestureAxis.VERTICAL -> when (swipe) {
+            DrawerGesture.UP -> SwipeAction.NEXT
+            DrawerGesture.DOWN -> SwipeAction.PREVIOUS
+            else -> SwipeAction.NONE
+        }
+    }
+}
+
+internal fun drawerHint(gesture: DrawerGesture): String = when (gesture) {
+    DrawerGesture.UP -> "swipe up to open apps"
+    DrawerGesture.DOWN -> "swipe down to open apps"
+    DrawerGesture.LEFT -> "swipe left to open apps"
+    DrawerGesture.RIGHT -> "swipe right to open apps"
+}

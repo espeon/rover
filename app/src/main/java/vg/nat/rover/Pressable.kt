@@ -15,8 +15,9 @@ import androidx.compose.ui.graphics.Color
 internal fun Modifier.pressable(onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val feedback = LocalPalette.current.pressedFeedback
     return drawWithContent {
         drawContent()
-        if (pressed) drawRect(Color.White, blendMode = BlendMode.Difference)
+        if (pressed && feedback) drawRect(Color.White, blendMode = BlendMode.Difference)
     }.combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
 }

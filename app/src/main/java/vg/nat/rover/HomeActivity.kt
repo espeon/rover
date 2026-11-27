@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.focus.FocusRequester
@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.sp
 import java.text.Collator
 import kotlin.math.abs
 
-private object NoIndication : IndicationNodeFactory {
+internal object NoIndication : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): androidx.compose.ui.Modifier.Node = NoIndicationNode()
     override fun equals(other: Any?) = other === this
     override fun hashCode() = 0
@@ -65,7 +65,7 @@ private class NoIndicationNode : androidx.compose.ui.Modifier.Node(), DrawModifi
 
 class HomeActivity : ComponentActivity() {
     private val launcherApps by lazy { getSystemService(LauncherApps::class.java) }
-    private val config by lazy { AppConfigRepository(java.io.File(filesDir, "config.json")) }
+    private val config by lazy { (application as RoverApplication).config }
     private var apps by mutableStateOf<List<LauncherActivityInfo>>(emptyList())
     private var drawerOpen by mutableStateOf(false)
     private var page by mutableIntStateOf(0)
@@ -94,6 +94,8 @@ class HomeActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalIndication provides NoIndication) {
                 val settings by config.state.collectAsState()
+                val palette = remember(settings.background, settings.foreground, settings.accent, settings.pressedFeedback) { settings.palette() }
+                CompositionLocalProvider(LocalPalette provides palette) {
                 val drawerApps = remember(apps, settings) {
                     val collator = Collator.getInstance()
                     apps.filter { it.key() !in settings.hidden }.sortedWith { a, b ->
@@ -103,22 +105,27 @@ class HomeActivity : ComponentActivity() {
                 BackHandler {
                     if (showingHidden) showingHidden = false else if (menuApp != null) closeMenu() else if (drawerOpen) closeDrawer() else error = null
                 }
-                val threshold = with(LocalDensity.current) { 64.dp.toPx() }
+                val threshold = with(LocalDensity.current) { settings.swipeThresholdDp.dp.toPx() }
                 val focusRequester = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focusRequester.requestFocus() }
                 Box(
-                    Modifier.fillMaxSize().background(Color.White).windowInsetsPadding(WindowInsets.safeDrawing)
+                    Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing)
                         .onPreviewKeyEvent { event ->
                             val key = event.nativeKeyEvent
-                            if (drawerOpen && menuApp == null && !showingHidden && (key.keyCode == KeyEvent.KEYCODE_PAGE_DOWN || key.keyCode == KeyEvent.KEYCODE_PAGE_UP)) {
+                            if (drawerOpen && menuApp == null && !showingHidden && (key.keyCode in settings.pageNextKeys || key.keyCode in settings.pagePrevKeys)) {
                                 if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) {
-                                    changePage(if (key.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) 1 else -1)
+                                    changePage(if (key.keyCode in settings.pageNextKeys) 1 else -1)
                                 }
                                 true
                             } else false
                         }
                         .focusRequester(focusRequester).focusable()
-                        .pointerInput(drawerOpen, threshold, menuApp, showingHidden) {
+                        .pointerInput(drawerOpen, menuApp, showingHidden) {
+                            detectTapGestures(onLongPress = {
+                                if (!drawerOpen && menuApp == null && !showingHidden) openSettings()
+                            })
+                        }
+                        .pointerInput(drawerOpen, threshold, menuApp, showingHidden, settings.drawerGesture) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 var position = down.position
@@ -131,13 +138,15 @@ class HomeActivity : ComponentActivity() {
                                     val dy = position.y - down.position.y
                                     if (menuApp == null && !showingHidden && !handled && maxOf(abs(dx), abs(dy)) >= threshold) {
                                         handled = true
-                                        if (drawerOpen) {
-                                            if (abs(dx) > abs(dy)) changePage(if (dx < 0) 1 else -1)
-                                            else if (dy > 0) closeDrawer()
-                                        } else if (abs(dy) > abs(dx) && dy < 0) {
-                                            openDrawer()
-                                        } else if (abs(dx) > abs(dy)) {
-                                            changePinnedPage(if (dx < 0) 1 else -1)
+                                        val swipe = if (abs(dx) > abs(dy)) {
+                                            if (dx < 0) DrawerGesture.LEFT else DrawerGesture.RIGHT
+                                        } else if (dy < 0) DrawerGesture.UP else DrawerGesture.DOWN
+                                        when (swipeAction(settings.drawerGesture, drawerOpen, swipe)) {
+                                            SwipeAction.OPEN -> openDrawer()
+                                            SwipeAction.CLOSE -> closeDrawer()
+                                            SwipeAction.NEXT -> if (drawerOpen) changePage(1) else changePinnedPage(1)
+                                            SwipeAction.PREVIOUS -> if (drawerOpen) changePage(-1) else changePinnedPage(-1)
+                                            SwipeAction.NONE -> Unit
                                         }
                                         change.consume()
                                     } else if (handled) {
@@ -177,17 +186,18 @@ class HomeActivity : ComponentActivity() {
                                     current.copy(labels = if (label.isEmpty()) current.labels - app.key() else current.labels + (app.key() to label))
                                 }
                                 closeMenu()
-                            }, ::closeMenu)
+                            }, onDismiss = ::closeMenu)
                             choosingPage -> ActionOverlay("Move to page", settings.pinnedPages.indices.map { index ->
                                 "Page ${index + 1}" to { updateApps { it.moveToPage(app.key(), index) }; closeMenu() }
-                            }, ::closeMenu)
-                            else -> ActionOverlay(app.displayLabel(settings), menuActions(app), ::closeMenu)
+                            }, onDismiss = ::closeMenu)
+                            else -> ActionOverlay(app.displayLabel(settings), menuActions(app), onDismiss = ::closeMenu)
                         }
                     }
                     error?.let { message ->
                         BasicText(message, Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                            style = TextStyle(color = Color.Black, fontSize = 16.sp))
+                            style = TextStyle(color = palette.foreground, fontSize = 16.sp))
                     }
+                }
                 }
             }
         }
@@ -217,7 +227,7 @@ class HomeActivity : ComponentActivity() {
         val collator = Collator.getInstance()
         apps = launcherApps.getActivityList(null, Process.myUserHandle())
             .sortedWith { a, b -> collator.compare(a.label.toString(), b.label.toString()) }
-        page = movePage(page, 0, pageCount(visibleAppCount(), PAGE_SIZE))
+        page = movePage(page, 0, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows))
         val available = apps.associateBy { it.key() }
         val replacements = apps.groupBy { it.componentName.packageName }
         val current = config.state.value
@@ -231,10 +241,15 @@ class HomeActivity : ComponentActivity() {
         if (replacementsByKey.isNotEmpty()) saveApps { config.remapComponents(replacementsByKey) }
     }
 
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java), ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle())
+        overridePendingTransition(0, 0)
+    }
+
     private fun visibleAppCount(): Int = apps.count { it.key() !in config.state.value.hidden }
     private fun openDrawer() { error = null; page = 0; drawerOpen = true }
     private fun closeDrawer() { drawerOpen = false; page = 0 }
-    private fun changePage(offset: Int) { page = movePage(page, offset, pageCount(visibleAppCount(), PAGE_SIZE)) }
+    private fun changePage(offset: Int) { page = movePage(page, offset, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows)) }
     private fun changePinnedPage(offset: Int) { pinnedPage = movePage(pinnedPage, offset, config.state.value.pinnedPages.size) }
     private fun openMenu(app: LauncherActivityInfo, pinned: Boolean) { menuApp = app; menuPinned = pinned }
     private fun closeMenu() { menuApp = null; renaming = false; choosingPage = false }
@@ -245,7 +260,7 @@ class HomeActivity : ComponentActivity() {
         try {
             save()
             pinnedPage = movePage(pinnedPage, 0, config.state.value.pinnedPages.size)
-            page = movePage(page, 0, pageCount(visibleAppCount(), PAGE_SIZE))
+            page = movePage(page, 0, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows))
         } catch (_: java.io.IOException) {
             error = "Unable to save changes"
         }

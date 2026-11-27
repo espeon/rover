@@ -1,0 +1,56 @@
+package vg.nat.rover
+
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SettingsRepositoryTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun defaultsMatchTheVersionOneSchema() {
+        val settings = AppConfigRepository(File(temp.root, "config.json")).state.value
+        assertEquals("left", settings.side)
+        assertEquals("center", settings.alignment)
+        assertEquals(5, settings.itemsPerPage)
+        assertEquals(24, settings.itemSpacingDp)
+        assertEquals(32, settings.edgePaddingDp)
+        assertEquals(true, settings.pageDotsVisible)
+        assertEquals(DrawerGesture.UP, settings.drawerGesture)
+        assertEquals(4, settings.columns)
+        assertEquals(5, settings.rows)
+        assertEquals("iconText", settings.cell)
+        assertEquals("text", settings.pageIndicator)
+        assertEquals("#FFFFFF", settings.background)
+        assertEquals("#000000", settings.foreground)
+        assertEquals("#000000", settings.accent)
+        assertEquals("invert", settings.pressedFeedback)
+        assertEquals(64, settings.swipeThresholdDp)
+        assertEquals(listOf(93), settings.pageNextKeys)
+        assertEquals(listOf(92), settings.pagePrevKeys)
+    }
+
+    @Test fun settingChangeSurvivesRestartAndPreservesOtherConfig() {
+        val file = File(temp.root, "config.json")
+        file.writeText("""{"schemaVersion":1,"theme":{"pinned":{"side":"left"},"future":42},"apps":{"pinnedPages":[["pkg/.A"]]},"input":{"swipeThresholdDp":64}}""")
+        val repository = AppConfigRepository(file)
+        repository.updateSetting(SettingKey.PINNED_SIDE, JsonPrimitive("right"))
+        assertEquals("right", repository.state.value.side)
+        assertEquals("right", AppConfigRepository(file).state.value.side)
+        assertEquals(listOf(listOf("pkg/.A")), repository.state.value.pinnedPages)
+        assertEquals("42", Json.parseToJsonElement(file.readText()).jsonObject.getValue("theme").jsonObject.getValue("future").toString())
+    }
+
+    @Test fun reducingItemsPerPageReflowsPinsWithoutChangingTheirOrder() {
+        val file = File(temp.root, "config.json")
+        val repository = AppConfigRepository(file)
+        repository.update { it.copy(pinnedPages = listOf(listOf("a", "b", "c", "d", "e"), listOf("f"))) }
+        repository.updateSetting(SettingKey.ITEMS_PER_PAGE, JsonPrimitive(2))
+        assertEquals(listOf(listOf("a", "b"), listOf("c", "d"), listOf("e", "f")), repository.state.value.pinnedPages)
+        assertEquals(repository.state.value, AppConfigRepository(file).state.value)
+    }
+}

@@ -6,9 +6,15 @@
         </intent>
     </queries>
     <application
+        android:name=".RoverApplication"
         android:allowBackup="false"
         android:label="rover"
         android:theme="@style/Theme.Rover">
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustNothing" />
         <activity
             android:name=".HomeActivity"
             android:exported="true"

@@ -12,7 +12,7 @@ class MenuLayoutTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun menuUsesEightyPercentOfAvailableWidth() {
-        compose.setContent { ActionOverlay("App", listOf("Pin" to {}), {}) }
+        compose.setContent { ActionOverlay("App", listOf("Pin" to {})) {} }
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         val panel = compose.onNodeWithTag("menu-panel").getUnclippedBoundsInRoot()
         val rootWidth = (root.right - root.left).value
