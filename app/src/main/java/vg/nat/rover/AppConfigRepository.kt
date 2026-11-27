@@ -29,6 +29,19 @@ internal enum class TypographyField(val key: String) {
 
 internal enum class AppOverrideField(val key: String) { ICON_MODE("iconMode"), CUSTOM_IMAGE("customImage"), DISPLAY("display") }
 
+internal const val CONFIG_VERSION = 2
+
+internal fun migrateConfig(root: JsonObject): JsonObject {
+    val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
+        ?: throw java.io.IOException("Config has no valid version")
+    if (version > CONFIG_VERSION) throw java.io.IOException("Config was made with a newer version of rover")
+    return when (version) {
+        1 -> JsonObject(root + ("schemaVersion" to JsonPrimitive(2)))
+        2 -> root
+        else -> throw java.io.IOException("Unsupported config version")
+    }
+}
+
 internal data class TextSpec(
     val font: String? = null, val sizeSp: Int, val weight: Int = 400, val italic: Boolean = false,
     val letterSpacingEm: Float = 0f, val letterCase: String = "asIs"
@@ -136,12 +149,12 @@ internal class AppConfigRepository(private val file: File) {
     private val json = Json { prettyPrint = true }
     private val backup = File(file.parentFile, "${file.name}.bak")
     private fun isNewer(source: File): Boolean = runCatching {
-        (json.parseToJsonElement(source.readText()).jsonObject["schemaVersion"]?.jsonPrimitive?.intOrNull ?: 0) > 1
+        (json.parseToJsonElement(source.readText()).jsonObject["schemaVersion"]?.jsonPrimitive?.intOrNull ?: 0) > CONFIG_VERSION
     }.getOrDefault(false)
     private val newerCurrent = isNewer(file)
     private var validCurrent = false
     private var document: JsonObject = read(file)?.also { validCurrent = true }
-        ?: read(backup) ?: buildJsonObject { put("schemaVersion", 1) }
+        ?: read(backup) ?: buildJsonObject { put("schemaVersion", CONFIG_VERSION) }
     private val mutableState = MutableStateFlow(parseApps(document))
     val state: StateFlow<AppSettings> = mutableState
 
@@ -151,16 +164,14 @@ internal class AppConfigRepository(private val file: File) {
     }
 
     fun validate(root: JsonObject): AppSettings {
-        val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
-            ?: throw java.io.IOException("Backup has no valid config version")
-        if (version > 1) throw java.io.IOException("Backup was made with a newer version of rover")
-        if (version != 1) throw java.io.IOException("Unsupported config version")
-        return try { parseApps(root) } catch (failure: Exception) { throw java.io.IOException("Invalid backup config", failure) }
+        val migrated = migrateConfig(root)
+        return try { parseApps(migrated) } catch (failure: Exception) { throw java.io.IOException("Invalid backup config", failure) }
     }
 
     @Synchronized fun replace(root: JsonObject) {
-        val next = validate(root)
-        persist(root, next)
+        val migrated = migrateConfig(root)
+        val next = validate(migrated)
+        persist(migrated, next)
     }
 
     @Synchronized fun update(transform: (AppSettings) -> AppSettings) = write(transform, emptyMap())
@@ -257,8 +268,7 @@ internal class AppConfigRepository(private val file: File) {
     }
 
     private fun read(source: File): JsonObject? = runCatching {
-        val root = json.parseToJsonElement(source.readText()).jsonObject
-        require(root["schemaVersion"]?.jsonPrimitive?.intOrNull == 1)
+        val root = migrateConfig(json.parseToJsonElement(source.readText()).jsonObject)
         parseApps(root)
         root
     }.getOrNull()

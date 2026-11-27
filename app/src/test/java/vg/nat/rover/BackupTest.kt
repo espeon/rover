@@ -7,6 +7,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -16,6 +18,18 @@ import org.junit.rules.TemporaryFolder
 
 class BackupTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun versionOneBackupRestoresWithMigration() {
+        val root = temp.newFolder()
+        val file = File(root, "config.json")
+        val repository = AppConfigRepository(file)
+        val backup = RoverBackup(repository, AssetStore(File(root, "assets")))
+        val old = archive("config.json" to """{"schemaVersion":1,"apps":{"pinnedPages":[["pkg/.A"]]},"theme":{"pinned":{"side":"right"}}}""")
+        backup.import(old.inputStream(), themeOnly = false)
+        assertEquals("right", repository.state.value.side)
+        assertEquals(listOf(listOf("pkg/.A")), repository.state.value.pinnedPages)
+        assertEquals(2, kotlinx.serialization.json.Json.parseToJsonElement(file.readText()).jsonObject.getValue("schemaVersion").jsonPrimitive.content.toInt())
+    }
 
     @Test fun exportResetAndImportRestoresConfigAndReferencedAssets() {
         val root = temp.newFolder()
@@ -82,7 +96,7 @@ class BackupTest {
             "not a zip".toByteArray(),
             complete.copyOf(complete.size - 10),
             archive("config.json" to "{bad json"),
-            archive("config.json" to "{\"schemaVersion\":2}"),
+            archive("config.json" to "{\"schemaVersion\":3}"),
             archive("config.json" to "{\"schemaVersion\":1}", "../escape" to "bad"),
             archive("config.json" to "{\"schemaVersion\":1,\"theme\":{\"background\":{\"image\":\"images/missing.png\"}}}")
         )
@@ -117,7 +131,7 @@ class BackupTest {
 
     @Test fun exportRejectsAConfigFromANewerVersion() {
         val root = temp.newFolder()
-        File(root, "config.json").writeText("{\"schemaVersion\":2,\"theme\":{\"future\":true}}")
+        File(root, "config.json").writeText("{\"schemaVersion\":3,\"theme\":{\"future\":true}}")
         val backup = RoverBackup(AppConfigRepository(File(root, "config.json")), AssetStore(File(root, "assets")))
         val failure = assertThrows(java.io.IOException::class.java) { backup.export(ByteArrayOutputStream()) }
         assertTrue(failure.message!!.contains("newer"))

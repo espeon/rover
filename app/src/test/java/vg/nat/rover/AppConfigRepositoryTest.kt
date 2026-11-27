@@ -13,6 +13,31 @@ import org.junit.rules.TemporaryFolder
 class AppConfigRepositoryTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun versionOneMigratesWithoutLosingSettingsOrUnknownFields() {
+        val file = File(temp.root, "config.json")
+        file.writeText("""{"schemaVersion":1,"theme":{"fonts":{"pinned":{"font":"fonts/my-font.ttf"}},"background":{"image":"images/my-image.png"},"future":42},"apps":{"pinnedPages":[["pkg/.A"]]},"input":{"swipeThresholdDp":80}}""")
+        val repository = AppConfigRepository(file)
+        assertEquals(2, repository.snapshot().getValue("schemaVersion").jsonPrimitive.content.toInt())
+        assertEquals(listOf(listOf("pkg/.A")), repository.state.value.pinnedPages)
+        assertEquals("fonts/my-font.ttf", repository.state.value.fonts.getValue(TextElement.PINNED).font)
+        assertEquals("images/my-image.png", repository.state.value.backgroundOptions.image)
+        assertEquals(80, repository.state.value.swipeThresholdDp)
+        repository.updateSetting(SettingKey.PINNED_SIDE, kotlinx.serialization.json.JsonPrimitive("right"))
+        val restored = AppConfigRepository(file)
+        assertEquals("right", restored.state.value.side)
+        assertEquals("42", restored.snapshot().getValue("theme").jsonObject.getValue("future").jsonPrimitive.content)
+        assertEquals(2, Json.parseToJsonElement(file.readText()).jsonObject.getValue("schemaVersion").jsonPrimitive.content.toInt())
+    }
+
+    @Test fun importingVersionOneConfigMigratesIt() {
+        val file = File(temp.root, "config.json")
+        val repository = AppConfigRepository(file)
+        val old = Json.parseToJsonElement("""{"schemaVersion":1,"apps":{"pinnedPages":[["pkg/.A"]]}}""").jsonObject
+        repository.replace(old)
+        assertEquals(listOf(listOf("pkg/.A")), AppConfigRepository(file).state.value.pinnedPages)
+        assertEquals(2, Json.parseToJsonElement(file.readText()).jsonObject.getValue("schemaVersion").jsonPrimitive.content.toInt())
+    }
+
     @Test fun pinsHiddenAppsAndRenamesSurviveRestart() {
         val file = File(temp.root, "config.json")
         val repository = AppConfigRepository(file)
@@ -62,7 +87,7 @@ class AppConfigRepositoryTest {
 
     @Test fun newerConfigIsNeverOverwritten() {
         val file = File(temp.root, "config.json")
-        val future = """{"schemaVersion":2,"apps":{}}"""
+        val future = """{"schemaVersion":3,"apps":{}}"""
         file.writeText(future)
         val repository = AppConfigRepository(file)
         assertThrows(java.io.IOException::class.java) {

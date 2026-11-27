@@ -106,7 +106,7 @@ internal class RoverBackup(private val config: AppConfigRepository, private val 
         }
     }
 
-    fun reset() = config.replace(buildJsonObject { put("schemaVersion", 1) })
+    fun reset() = config.replace(buildJsonObject { put("schemaVersion", CONFIG_VERSION) })
 
     private fun requireAssetName(path: String) {
         val valid = Regex("fonts/[A-Za-z0-9_-]+\\.(ttf|otf)|images/[A-Za-z0-9_-]+\\.(png|jpg|webp)")
