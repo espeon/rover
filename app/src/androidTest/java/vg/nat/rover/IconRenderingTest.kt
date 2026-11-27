@@ -2,6 +2,7 @@ package vg.nat.rover
 
 import android.graphics.Color
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -12,9 +13,33 @@ import org.junit.Assume.assumeTrue
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IconRenderingTest {
+    @Test fun roverIconContainsTheMarkAndSupportsMonochrome() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val icon = context.packageManager.getApplicationIcon(context.packageName)
+        assertTrue("Rover should have an adaptive icon", icon is AdaptiveIconDrawable)
+        icon as AdaptiveIconDrawable
+
+        val foreground = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        icon.foreground.apply {
+            setBounds(0, 0, foreground.width, foreground.height)
+            draw(Canvas(foreground))
+        }
+        val gold = Color.rgb(255, 205, 96)
+        assertEquals(gold, foreground.getPixel(256, 256))
+        assertEquals(Color.TRANSPARENT, foreground.getPixel(264, 256))
+        assertEquals(gold, foreground.getPixel(256, 130))
+        assertEquals(Color.TRANSPARENT, foreground.getPixel(0, 0))
+
+        assertTrue("Rover should provide a monochrome layer", icon.monochrome != null)
+        val monochrome = renderIcon(icon, "monochrome", "grayscale", Color.BLUE, 512)
+        assertEquals(Color.BLUE, monochrome.getPixel(256, 256))
+        assertEquals(Color.TRANSPARENT, monochrome.getPixel(264, 256))
+    }
+
     @Test fun installedMonochromeLayersRenderWithTheRequestedTint() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = context.getSystemService(LauncherApps::class.java).getActivityList(null, Process.myUserHandle())
