@@ -40,6 +40,51 @@ class SettingsRepositoryTest {
         assertEquals(true, settings.letterIndex.enabled)
         assertEquals("right", settings.letterIndex.side)
         assertEquals(false, settings.status.enabled)
+        assertEquals(true, settings.widgetEnabled)
+        assertEquals("top", settings.widgetPlacement)
+        assertEquals("solid", settings.widgetBackground)
+        assertEquals("center", settings.widgetAlignment)
+        assertEquals(32, settings.widgetClockSizeSp)
+        assertEquals(16, settings.widgetDetailsSizeSp)
+    }
+
+    @Test fun widgetAppearanceAndPlacementSurviveRestart() {
+        val file = File(temp.root, "config.json")
+        val repository = AppConfigRepository(file)
+        repository.updateSettings(mapOf(
+            SettingKey.WIDGET_PLACEMENT to JsonPrimitive("bottom"),
+            SettingKey.WIDGET_ALIGNMENT to JsonPrimitive("end"),
+            SettingKey.WIDGET_BACKGROUND to JsonPrimitive("none"),
+            SettingKey.WIDGET_CLOCK_SIZE to JsonPrimitive(48),
+            SettingKey.WIDGET_DETAILS_SIZE to JsonPrimitive(20)
+        ))
+        val settings = AppConfigRepository(file).state.value
+        assertEquals("bottom", settings.widgetPlacement)
+        assertEquals("end", settings.widgetAlignment)
+        assertEquals("none", settings.widgetBackground)
+        assertEquals(48, settings.widgetClockSizeSp)
+        assertEquals(20, settings.widgetDetailsSizeSp)
+    }
+
+    @Test fun adjacentWidgetPlacementSurvivesRestart() {
+        val file = File(temp.root, "config.json")
+        val repository = AppConfigRepository(file)
+        repository.updateSetting(SettingKey.WIDGET_PLACEMENT, JsonPrimitive("nearAbove"))
+        assertEquals("nearAbove", AppConfigRepository(file).state.value.widgetPlacement)
+        repository.updateSetting(SettingKey.WIDGET_PLACEMENT, JsonPrimitive("nearBelow"))
+        assertEquals("nearBelow", AppConfigRepository(file).state.value.widgetPlacement)
+    }
+
+    @Test fun widgetVisibilityPersistsWithoutChangingThePinnedLayout() {
+        val file = File(temp.root, "config.json")
+        val repository = AppConfigRepository(file)
+        repository.updateSetting(SettingKey.PINNED_SIDE, JsonPrimitive("right"))
+        repository.updateSetting(SettingKey.WIDGET_ENABLED, JsonPrimitive(false))
+        val restored = AppConfigRepository(file).state.value
+        assertEquals(false, restored.widgetEnabled)
+        assertEquals("right", restored.side)
+        repository.updateSetting(SettingKey.WIDGET_ENABLED, JsonPrimitive(true))
+        assertEquals(true, AppConfigRepository(file).state.value.widgetEnabled)
     }
 
     @Test fun settingChangeSurvivesRestartAndPreservesOtherConfig() {

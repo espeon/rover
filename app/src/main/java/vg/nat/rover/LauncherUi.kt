@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -59,13 +60,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 
 internal fun LauncherActivityInfo.key(): String = componentName.flattenToString()
 internal fun LauncherActivityInfo.displayLabel(settings: AppSettings): String = settings.labels[key()] ?: label.toString()
+internal fun pinnedTextAlignment(side: String): Alignment.Horizontal = when (side) {
+    "right" -> Alignment.End
+    "center" -> Alignment.CenterHorizontally
+    else -> Alignment.Start
+}
 
 @Composable
 internal fun Home(pages: List<List<String>>, currentPage: Int, apps: List<LauncherActivityInfo>, settings: AppSettings,
-    onPage: (Int) -> Unit, onLaunch: (LauncherActivityInfo) -> Unit, onMenu: (LauncherActivityInfo) -> Unit) {
+    onPage: (Int) -> Unit, onLaunch: (LauncherActivityInfo) -> Unit, onMenu: (LauncherActivityInfo) -> Unit,
+    pinnedOffset: IntOffset = IntOffset.Zero, adjacentWidget: (@Composable () -> Unit)? = null, widgetAbove: Boolean = true) {
     val palette = LocalPalette.current
     val appsByKey = remember(apps) { apps.associateBy { it.key() } }
     val displayedPage = movePage(currentPage, 0, pages.size)
@@ -78,16 +88,71 @@ internal fun Home(pages: List<List<String>>, currentPage: Int, apps: List<Launch
             "center" -> when (settings.alignment) { "start" -> Alignment.TopCenter; "end" -> Alignment.BottomCenter; else -> Alignment.Center }
             else -> when (settings.alignment) { "start" -> Alignment.TopStart; "end" -> Alignment.BottomStart; else -> Alignment.CenterStart }
         }
+        val adjustedPlacement = remember(placement, pinnedOffset) {
+            if (pinnedOffset == IntOffset.Zero) placement else object : Alignment {
+                override fun align(size: IntSize, space: IntSize, layoutDirection: LayoutDirection): IntOffset {
+                    val original = placement.align(size, space, layoutDirection)
+                    return IntOffset((original.x + pinnedOffset.x).coerceIn(0, maxOf(0, space.width - size.width)),
+                        (original.y + pinnedOffset.y).coerceIn(0, maxOf(0, space.height - size.height)))
+                }
+            }
+        }
         val visible = page.mapNotNull { appsByKey[it] }
         val edge = settings.edgePaddingDp.dp
         val bottomPadding = if (settings.pageDotsVisible && pages.size > 1) maxOf(edge, 72.dp) else edge
-        if (settings.side == "top" || settings.side == "bottom") {
-            Row(Modifier.align(placement).padding(start = edge, end = edge, top = edge, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(settings.itemSpacingDp.dp)) {
-                visible.forEach { app -> PinnedLabel(app, settings, onLaunch, onMenu, Modifier.weight(1f, fill = false)) }
+        @Composable fun Pins(modifier: Modifier) {
+            if (settings.side == "top" || settings.side == "bottom") {
+                Row(modifier.padding(start = edge, end = edge, top = edge, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(settings.itemSpacingDp.dp)) {
+                    visible.forEach { app -> PinnedLabel(app, settings, onLaunch, onMenu, Modifier.weight(1f, fill = false)) }
+                }
+            } else {
+                Column(modifier.padding(start = edge, end = edge, top = edge, bottom = bottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(settings.itemSpacingDp.dp), horizontalAlignment = pinnedTextAlignment(settings.side)) {
+                    visible.forEach { app -> PinnedLabel(app, settings, onLaunch, onMenu) }
+                }
             }
+        }
+        if (adjacentWidget == null || visible.isEmpty()) {
+            Pins(Modifier.align(adjustedPlacement))
+            if (adjacentWidget != null) Box(Modifier.align(if (widgetAbove) Alignment.TopCenter else Alignment.BottomCenter)) { adjacentWidget() }
         } else {
-            Column(Modifier.align(placement).padding(start = edge, end = edge, top = edge, bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(settings.itemSpacingDp.dp)) {
-                visible.forEach { app -> PinnedLabel(app, settings, onLaunch, onMenu) }
+            SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val widget = subcompose("widget", adjacentWidget).single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val gap = 4.dp.roundToPx()
+                val topInset = edge.roundToPx()
+                val bottomInset = bottomPadding.roundToPx()
+                val bottomLimit = if (!widgetAbove && settings.pageDotsVisible && pages.size > 1) {
+                    (height - 80.dp.roundToPx()).coerceAtLeast(0)
+                } else height
+                val available = (bottomLimit - widget.height - gap + if (widgetAbove) topInset else bottomInset).coerceIn(0, height)
+                val pins = subcompose("pins") { Pins(Modifier) }.single()
+                    .measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = available))
+                val original = adjustedPlacement.align(IntSize(pins.width, pins.height), IntSize(width, height), layoutDirection)
+                val maxY = (height - pins.height).coerceAtLeast(0)
+                var pinY = original.y.coerceIn(0, maxY)
+                var widgetY = if (widgetAbove) pinY + topInset - widget.height - gap
+                    else pinY + pins.height - bottomInset + gap
+                if (widgetAbove && widgetY < 0) {
+                    pinY = (pinY - widgetY).coerceAtMost(maxY)
+                } else if (!widgetAbove && widgetY + widget.height > bottomLimit) {
+                    pinY = (pinY - (widgetY + widget.height - bottomLimit)).coerceAtLeast(0)
+                }
+                widgetY = if (widgetAbove) pinY + topInset - widget.height - gap
+                    else pinY + pins.height - bottomInset + gap
+                val innerLeft = original.x + topInset
+                val innerRight = original.x + pins.width - topInset
+                val widgetInset = (WidgetHorizontalPadding * 2).roundToPx()
+                val widgetX = when (settings.widgetAlignment) {
+                    "start" -> if (layoutDirection == LayoutDirection.Ltr) innerLeft - widgetInset else innerRight - widget.width + widgetInset
+                    "end" -> if (layoutDirection == LayoutDirection.Ltr) innerRight - widget.width + widgetInset else innerLeft - widgetInset
+                    else -> (innerLeft + innerRight - widget.width) / 2
+                }.coerceIn(0, (width - widget.width).coerceAtLeast(0))
+                layout(width, height) {
+                    pins.place(original.x, pinY)
+                    widget.place(widgetX, widgetY.coerceIn(0, (height - widget.height).coerceAtLeast(0)))
+                }
             }
         }
         if (settings.pageDotsVisible && pages.size > 1) {

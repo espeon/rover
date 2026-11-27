@@ -24,6 +24,39 @@ import org.junit.Test
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun widgetCanBeHiddenAndShownInSettings() {
+        val file = File.createTempFile("rover-settings-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        file.delete()
+        try {
+            val repository = AppConfigRepository(file)
+            compose.setContent {
+                val settings by repository.state.collectAsState()
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
+            }
+            compose.onNodeWithText("Widgets").performClick()
+            compose.onNodeWithText("Date, time and battery").performClick()
+            assertEquals(false, AppConfigRepository(file).state.value.widgetEnabled)
+            compose.onNodeWithText("Date, time and battery").performClick()
+            assertEquals(true, AppConfigRepository(file).state.value.widgetEnabled)
+            compose.onNodeWithText("Placement").performClick()
+            compose.onNodeWithText("Below apps").performClick()
+            compose.onNodeWithText("Background").performClick()
+            compose.onNodeWithText("None").performClick()
+            compose.onNodeWithText("Clock size").performClick()
+            compose.onNodeWithText("48 sp").performClick()
+            val restored = AppConfigRepository(file).state.value
+            assertEquals("bottom", restored.widgetPlacement)
+            assertEquals("none", restored.widgetBackground)
+            assertEquals(48, restored.widgetClockSizeSp)
+            compose.onNodeWithText("Placement").performClick()
+            compose.onNodeWithText("Just above apps").performClick()
+            assertEquals("nearAbove", AppConfigRepository(file).state.value.widgetPlacement)
+        } finally {
+            file.delete()
+            File(file.parentFile, "${file.name}.bak").delete()
+        }
+    }
+
     @Test fun backupControlsExportAndRestoreAndConfirmReset() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "rover-backup-test-").toFile()

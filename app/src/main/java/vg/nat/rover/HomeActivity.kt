@@ -101,7 +101,7 @@ class HomeActivity : ComponentActivity() {
                     val zone = java.time.ZoneId.systemDefault()
                     val previousDate = java.time.Instant.ofEpochMilli(statusState.minuteMillis).atZone(zone).toLocalDate()
                     val currentDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                    if ("clock" in items || previousDate != currentDate) statusState.tick(now)
+                    if (config.state.value.widgetEnabled || "clock" in items || previousDate != currentDate) statusState.tick(now)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> statusState.updateBattery(
                     intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1))
@@ -238,14 +238,14 @@ class HomeActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize()) {
                             if (settings.status.position == "top") StatusView(settings, statusState)
                             Box(Modifier.weight(1f)) {
-                                Home(settings.pinnedPages, pinnedPage, apps, settings, { pinnedPage = it }, ::launchApp) { app ->
+                                HomeWithWidget(settings, pinnedPage, apps, statusState, { pinnedPage = it }, ::launchApp) { app ->
                                     openMenu(app, pinned = true)
                                 }
                             }
                             if (settings.status.position == "bottom") StatusView(settings, statusState)
                         }
                     } else {
-                        Home(settings.pinnedPages, pinnedPage, apps, settings, { pinnedPage = it }, ::launchApp) { app ->
+                        HomeWithWidget(settings, pinnedPage, apps, statusState, { pinnedPage = it }, ::launchApp) { app ->
                             openMenu(app, pinned = true)
                         }
                     }
@@ -304,16 +304,17 @@ class HomeActivity : ComponentActivity() {
         super.onResume()
         backgroundPending = config.state.value.backgroundType == "image" && !drawerOpen
         backgroundGeneration++
-        val status = config.state.value.status
-        if (status.enabled) {
+        val settings = config.state.value
+        val status = settings.status
+        if (status.enabled || settings.widgetEnabled) {
             statusState.tick(System.currentTimeMillis())
             val filter = IntentFilter()
-            if (status.items.any { it == "clock" || it == "date" }) filter.addAction(Intent.ACTION_TIME_TICK)
-            if ("battery" in status.items) filter.addAction(Intent.ACTION_BATTERY_CHANGED)
+            if (needsTimeUpdates(settings)) filter.addAction(Intent.ACTION_TIME_TICK)
+            if (needsBatteryUpdates(settings)) filter.addAction(Intent.ACTION_BATTERY_CHANGED)
             if (filter.countActions() > 0) {
                 registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                 statusRegistered = true
-                if ("battery" in status.items) statusState.readBattery(this)
+                if (needsBatteryUpdates(settings)) statusState.readBattery(this)
             }
         }
         launcherApps.registerCallback(callback)

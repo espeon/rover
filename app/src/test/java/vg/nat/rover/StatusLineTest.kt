@@ -7,6 +7,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StatusLineTest {
+    @Test fun timeAndBatteryAreObservedOnlyWhenVisibleFeaturesNeedThem() {
+        val widget = AppSettings(widgetEnabled = true, status = StatusOptions(enabled = false))
+        assertEquals(true, needsTimeUpdates(widget))
+        assertEquals(true, needsBatteryUpdates(widget))
+        val dateOnly = widget.copy(widgetEnabled = false, status = StatusOptions(enabled = true, items = listOf("date")))
+        assertEquals(true, needsTimeUpdates(dateOnly))
+        assertEquals(false, needsBatteryUpdates(dateOnly))
+        val batteryOnly = dateOnly.copy(status = StatusOptions(enabled = true, items = listOf("battery")))
+        assertEquals(false, needsTimeUpdates(batteryOnly))
+        assertEquals(true, needsBatteryUpdates(batteryOnly))
+        val hidden = batteryOnly.copy(status = StatusOptions(enabled = false))
+        assertEquals(false, needsTimeUpdates(hidden))
+        assertEquals(false, needsBatteryUpdates(hidden))
+    }
     @Test fun formatsItemsInTheConfiguredOrder() {
         val status = StatusOptions(enabled = true, items = listOf("battery", "clock", "date"),
             clockPattern = "HH:mm", datePattern = "yyyy-MM-dd", separator = " | ")

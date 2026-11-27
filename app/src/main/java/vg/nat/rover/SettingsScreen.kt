@@ -117,7 +117,7 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
             }
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).height(1.dp).background(palette.foreground))
             when (section) {
-                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Status line", "Input", "Apps", "Backup").forEach { name ->
+                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Status line", "Widgets", "Input", "Apps", "Backup").forEach { name ->
                     SettingsRow(name, "›") { section = name }
                 }
                 "Layout" -> {
@@ -265,6 +265,25 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                         strings("Day month" to "EEE d MMM", "ISO date" to "yyyy-MM-dd")) }
                     SettingsRow("Separator", status.separator) { options = Choices("Separator", SettingKey.STATUS_SEPARATOR,
                         strings("Dot" to "  ·  ", "Space" to "  ", "Bar" to "  |  ")) }
+                }
+                "Widgets" -> {
+                    SettingsRow("Date, time and battery", if (settings.widgetEnabled) "On" else "Off") {
+                        onUpdate(SettingKey.WIDGET_ENABLED, JsonPrimitive(!settings.widgetEnabled))
+                    }
+                    val widgetPlacementLabel = when (settings.widgetPlacement) {
+                        "nearAbove" -> "Above app list"; "nearBelow" -> "Below app list"; else -> settings.widgetPlacement
+                    }
+                    SettingsRow("Placement", widgetPlacementLabel) { options = Choices("Widget placement", SettingKey.WIDGET_PLACEMENT,
+                        strings("Above apps" to "top", "Below apps" to "bottom", "Just above apps" to "nearAbove", "Just below apps" to "nearBelow",
+                            "Left" to "left", "Right" to "right", "Automatic" to "auto")) }
+                    SettingsRow("Alignment", settings.widgetAlignment) { options = Choices("Widget alignment", SettingKey.WIDGET_ALIGNMENT,
+                        strings("Start" to "start", "Center" to "center", "End" to "end")) }
+                    SettingsRow("Background", settings.widgetBackground) { options = Choices("Widget background", SettingKey.WIDGET_BACKGROUND,
+                        strings("Solid" to "solid", "None" to "none")) }
+                    SettingsRow("Clock size", "${settings.widgetClockSizeSp} sp") { options = Choices("Clock size", SettingKey.WIDGET_CLOCK_SIZE,
+                        listOf(24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96).map { Choice("$it sp", JsonPrimitive(it)) }) }
+                    SettingsRow("Details size", "${settings.widgetDetailsSizeSp} sp") { options = Choices("Details size", SettingKey.WIDGET_DETAILS_SIZE,
+                        listOf(12, 14, 16, 18, 20, 24, 28, 32, 40, 48).map { Choice("$it sp", JsonPrimitive(it)) }) }
                 }
                 "Input" -> {
                     SettingsRow("Swipe threshold", "${settings.swipeThresholdDp} dp") { options = Choices("Swipe threshold", SettingKey.SWIPE_THRESHOLD,

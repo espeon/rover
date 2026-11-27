@@ -91,7 +91,13 @@ internal data class AppSettings(
     val search: SearchOptions = SearchOptions(),
     val letterIndex: LetterIndexOptions = LetterIndexOptions(),
     val status: StatusOptions = StatusOptions(),
-    val fullRefreshEveryNPages: Int = 0
+    val fullRefreshEveryNPages: Int = 0,
+    val widgetEnabled: Boolean = true,
+    val widgetPlacement: String = "top",
+    val widgetAlignment: String = "center",
+    val widgetBackground: String = "solid",
+    val widgetClockSizeSp: Int = 32,
+    val widgetDetailsSizeSp: Int = 16
 )
 
 internal enum class SettingKey(val path: List<String>) {
@@ -142,7 +148,13 @@ internal enum class SettingKey(val path: List<String>) {
     STATUS_CLOCK_PATTERN(listOf("theme", "status", "clockPattern")),
     STATUS_DATE_PATTERN(listOf("theme", "status", "datePattern")),
     STATUS_SEPARATOR(listOf("theme", "status", "separator")),
-    FULL_REFRESH_INTERVAL(listOf("eink", "fullRefreshEveryNPages"))
+    FULL_REFRESH_INTERVAL(listOf("eink", "fullRefreshEveryNPages")),
+    WIDGET_ENABLED(listOf("theme", "widgets", "enabled")),
+    WIDGET_PLACEMENT(listOf("theme", "widgets", "placement")),
+    WIDGET_ALIGNMENT(listOf("theme", "widgets", "alignment")),
+    WIDGET_BACKGROUND(listOf("theme", "widgets", "background")),
+    WIDGET_CLOCK_SIZE(listOf("theme", "widgets", "clockSizeSp")),
+    WIDGET_DETAILS_SIZE(listOf("theme", "widgets", "detailsSizeSp"))
 }
 
 internal class AppConfigRepository(private val file: File) {
@@ -289,6 +301,7 @@ internal class AppConfigRepository(private val file: File) {
         val search = drawer?.get("search") as? JsonObject
         val letterIndex = drawer?.get("letterIndex") as? JsonObject
         val status = theme?.get("status") as? JsonObject
+        val widgets = theme?.get("widgets") as? JsonObject
         val boost = backgroundSettings?.get("boost") as? JsonObject
         val scrim = backgroundSettings?.get("scrim") as? JsonObject
         fun JsonObject?.string(name: String, default: String, allowed: Set<String>): String =
@@ -373,6 +386,12 @@ internal class AppConfigRepository(private val file: File) {
                 side = letterIndex.string("side", "right", setOf("left", "right"))
             ),
             fullRefreshEveryNPages = eink.number("fullRefreshEveryNPages", 0, 0..100),
+            widgetEnabled = widgets?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true,
+            widgetPlacement = widgets.string("placement", "top", setOf("auto", "top", "bottom", "left", "right", "nearAbove", "nearBelow")),
+            widgetAlignment = widgets.string("alignment", "center", setOf("start", "center", "end")),
+            widgetBackground = widgets.string("background", "solid", setOf("solid", "none")),
+            widgetClockSizeSp = widgets.number("clockSizeSp", 32, 16..96),
+            widgetDetailsSizeSp = widgets.number("detailsSizeSp", 16, 8..48),
             status = StatusOptions(
                 enabled = status?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false,
                 position = status.string("position", "top", setOf("top", "bottom")),

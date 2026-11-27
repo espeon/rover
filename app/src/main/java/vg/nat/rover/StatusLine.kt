@@ -20,6 +20,12 @@ internal data class StatusOptions(
     val separator: String = "  ·  "
 )
 
+internal fun needsTimeUpdates(settings: AppSettings): Boolean =
+    settings.widgetEnabled || settings.status.enabled && settings.status.items.any { it == "clock" || it == "date" }
+
+internal fun needsBatteryUpdates(settings: AppSettings): Boolean =
+    settings.widgetEnabled || settings.status.enabled && "battery" in settings.status.items
+
 internal fun batteryPercent(level: Int, scale: Int): Int? =
     if (level < 0 || scale <= 0) null else (level.toLong() * 100 / scale).toInt().coerceIn(0, 100)
 

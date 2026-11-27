@@ -66,6 +66,7 @@ class BackupTest {
         val sourceImage = sourceAssets.import("source image".byteInputStream(), "images", "png")
         source.updateAppOverride("source/.App", AppOverrideField.CUSTOM_IMAGE, JsonPrimitive(sourceImage))
         source.updateSetting(SettingKey.PINNED_SIDE, JsonPrimitive("right"))
+        source.updateSetting(SettingKey.WIDGET_ENABLED, JsonPrimitive(false))
         source.updateSetting(SettingKey.SWIPE_THRESHOLD, JsonPrimitive(128))
         source.update { it.copy(pinnedPages = listOf(listOf("source/.App"))) }
         val archive = ByteArrayOutputStream().also { RoverBackup(source, sourceAssets).export(it) }.toByteArray()
@@ -78,6 +79,7 @@ class BackupTest {
         destination.update { it.copy(pinnedPages = listOf(listOf("existing/.App"))) }
         RoverBackup(destination, destinationAssets).import(archive.inputStream(), themeOnly = true)
         assertEquals("right", destination.state.value.side)
+        assertEquals(false, destination.state.value.widgetEnabled)
         assertEquals(32, destination.state.value.swipeThresholdDp)
         assertEquals(listOf(listOf("existing/.App")), destination.state.value.pinnedPages)
         assertEquals(existingImage, destination.state.value.customImages["existing/.App"])
