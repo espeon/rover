@@ -20,6 +20,16 @@ import org.junit.Test
 class HomePageTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun restoredFewerPagesShowsTheLastAvailablePage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = context.getSystemService(LauncherApps::class.java).getActivityList(null, Process.myUserHandle()).firstOrNull()
+        assumeTrue("This device needs a launchable app", app != null)
+        val pages = listOf(listOf(app!!.key()))
+        val settings = AppSettings(pinnedPages = pages)
+        compose.setContent { Home(pages, 1, listOf(app), settings, {}, {}, {}) }
+        compose.onNodeWithText(app.displayLabel(settings)).assertIsDisplayed()
+    }
+
     @Test fun pageDotsSwitchBetweenPinnedApps() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = context.getSystemService(LauncherApps::class.java).getActivityList(null, Process.myUserHandle()).take(7)

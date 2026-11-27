@@ -68,7 +68,8 @@ internal fun Home(pages: List<List<String>>, currentPage: Int, apps: List<Launch
     onPage: (Int) -> Unit, onLaunch: (LauncherActivityInfo) -> Unit, onMenu: (LauncherActivityInfo) -> Unit) {
     val palette = LocalPalette.current
     val appsByKey = remember(apps) { apps.associateBy { it.key() } }
-    val page = pages.getOrElse(currentPage) { emptyList() }
+    val displayedPage = movePage(currentPage, 0, pages.size)
+    val page = pages.getOrElse(displayedPage) { emptyList() }
     Box(Modifier.fillMaxSize()) {
         val placement = when (settings.side) {
             "right" -> when (settings.alignment) { "start" -> Alignment.TopEnd; "end" -> Alignment.BottomEnd; else -> Alignment.CenterEnd }
@@ -93,8 +94,8 @@ internal fun Home(pages: List<List<String>>, currentPage: Int, apps: List<Launch
             Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pages.indices.forEach { index ->
                     Canvas(Modifier.size(48.dp).clip(CircleShape).pressable { onPage(index) }
-                        .semantics { contentDescription = "Page ${index + 1} of ${pages.size}"; selected = index == currentPage }) {
-                        drawCircle(if (index == currentPage) palette.accent else palette.foreground, radius = if (index == currentPage) 4.dp.toPx() else 3.dp.toPx())
+                        .semantics { contentDescription = "Page ${index + 1} of ${pages.size}"; selected = index == displayedPage }) {
+                        drawCircle(if (index == displayedPage) palette.accent else palette.foreground, radius = if (index == displayedPage) 4.dp.toPx() else 3.dp.toPx())
                     }
                 }
             }

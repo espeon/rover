@@ -24,6 +24,36 @@ import org.junit.Test
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun backupControlsExportAndRestoreAndConfirmReset() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "rover-backup-test-").toFile()
+        try {
+            val repository = AppConfigRepository(File(directory, "config.json"))
+            val backup = RoverBackup(repository, AssetStore(File(directory, "assets")))
+            repository.updateSetting(SettingKey.PINNED_SIDE, kotlinx.serialization.json.JsonPrimitive("right"))
+            var archive = byteArrayOf()
+            compose.setContent {
+                val settings by repository.state.collectAsState()
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {},
+                    onExport = { archive = java.io.ByteArrayOutputStream().also(backup::export).toByteArray() },
+                    onImport = { themeOnly -> backup.import(archive.inputStream(), themeOnly) }, onReset = backup::reset)
+            }
+            compose.onNodeWithText("Backup").performClick()
+            compose.onNodeWithText("Export backup").performClick()
+            compose.onNodeWithText("Reset to defaults").performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            assertEquals("right", repository.state.value.side)
+            compose.onNodeWithText("Reset to defaults").performClick()
+            compose.onNodeWithText("Reset", useUnmergedTree = true).performClick()
+            assertEquals("left", repository.state.value.side)
+            compose.onNodeWithText("Import backup").performClick()
+            compose.onNodeWithText("Everything").performClick()
+            assertEquals("right", repository.state.value.side)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun searchOptionsAndStatusSettingsPersist() {
         val file = File.createTempFile("rover-settings-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
         file.delete()
@@ -31,7 +61,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Drawer").performClick()
             compose.onNodeWithText("Search").performClick()
@@ -61,7 +91,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Background").performClick()
             compose.onNodeWithText("Overlay color").assertIsDisplayed()
@@ -86,7 +116,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Icons").performClick()
             compose.onNodeWithText("Icon mode").performClick()
@@ -108,7 +138,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Layout").performClick()
             compose.onNodeWithText("Pinned icon size").performClick()
@@ -132,7 +162,7 @@ class SettingsScreenTest {
             compose.setContent {
                 val settings by repository.state.collectAsState()
                 SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {},
-                    repository::updateFont, {}, {})
+                    repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Typography").performClick()
             compose.onNodeWithText("Pinned").performClick()
@@ -153,7 +183,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Input").performClick()
             compose.onNodeWithText("Next page key").performClick()
@@ -174,7 +204,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Colors").performClick()
             compose.onNodeWithText("Accent").performClick()
@@ -199,7 +229,7 @@ class SettingsScreenTest {
                 val settings by repository.state.collectAsState()
                 SettingsScreen(settings, listOf(app!!), repository::updateSetting, {}, { key, label ->
                     repository.update { it.copy(labels = if (label.isEmpty()) it.labels - key else it.labels + (key to label)) }
-                }, {}, repository::updateFont, {}, {})
+                }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Apps").performClick()
             compose.onNodeWithText("App names").performClick()
@@ -220,7 +250,7 @@ class SettingsScreenTest {
             val repository = AppConfigRepository(file)
             compose.setContent {
                 val settings by repository.state.collectAsState()
-                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {}, {}, {}, {})
             }
             compose.onNodeWithText("Drawer").performClick()
             compose.onNodeWithText("Columns").performClick()

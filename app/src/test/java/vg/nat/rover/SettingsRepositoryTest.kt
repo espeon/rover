@@ -61,4 +61,21 @@ class SettingsRepositoryTest {
         assertEquals(listOf(listOf("a", "b"), listOf("c", "d"), listOf("e", "f")), repository.state.value.pinnedPages)
         assertEquals(repository.state.value, AppConfigRepository(file).state.value)
     }
+
+    @Test fun concurrentSettingsChangesDoNotOverwriteEachOther() {
+        repeat(30) { iteration ->
+            val repository = AppConfigRepository(File(temp.newFolder(), "config.json"))
+            val start = java.util.concurrent.CountDownLatch(1)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val first = pool.submit { start.await(); repository.updateSetting(SettingKey.PINNED_SIDE, JsonPrimitive("right")) }
+                val second = pool.submit { start.await(); repository.updateSetting(SettingKey.DRAWER_COLUMNS, JsonPrimitive(6)) }
+                start.countDown()
+                first.get()
+                second.get()
+                assertEquals("iteration $iteration", "right", repository.state.value.side)
+                assertEquals("iteration $iteration", 6, repository.state.value.columns)
+            } finally { pool.shutdownNow() }
+        }
+    }
 }

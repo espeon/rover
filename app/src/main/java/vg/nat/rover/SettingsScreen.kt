@@ -60,7 +60,7 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
     onUpdate: (SettingKey, JsonElement) -> Unit, onUnhide: (String) -> Unit,
     onRename: (String, String) -> Unit, onClose: () -> Unit,
     onFontUpdate: (TextElement, TypographyField, JsonElement) -> Unit, onImportFont: (TextElement) -> Unit,
-    onImportBackground: () -> Unit) {
+    onImportBackground: () -> Unit, onExport: () -> Unit, onImport: (Boolean) -> Unit, onReset: () -> Unit) {
     var section by remember { mutableStateOf<String?>(null) }
     var options by remember { mutableStateOf<Choices?>(null) }
     var fontOptions by remember { mutableStateOf<FontChoices?>(null) }
@@ -73,11 +73,13 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
     var hiddenPage by remember { mutableIntStateOf(0) }
     var appPage by remember { mutableIntStateOf(0) }
     var renamingApp by remember { mutableStateOf<LauncherActivityInfo?>(null) }
+    var backupChoice by remember { mutableStateOf<String?>(null) }
     val palette = LocalPalette.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     BackHandler {
         when {
+            backupChoice != null -> backupChoice = null
             renamingApp != null -> renamingApp = null
             choosingFont -> choosingFont = false
             fontOptions != null -> fontOptions = null
@@ -115,7 +117,7 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
             }
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).height(1.dp).background(palette.foreground))
             when (section) {
-                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Status line", "Input", "Apps").forEach { name ->
+                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Status line", "Input", "Apps", "Backup").forEach { name ->
                     SettingsRow(name, "›") { section = name }
                 }
                 "Layout" -> {
@@ -269,6 +271,17 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                         (2..16).map { Choice("${it * 16} dp", JsonPrimitive(it * 16)) }) }
                     SettingsRow("Next page key", settings.pageNextKeys.joinToString()) { capturing = SettingKey.PAGE_NEXT_KEYS }
                     SettingsRow("Previous page key", settings.pagePrevKeys.joinToString()) { capturing = SettingKey.PAGE_PREV_KEYS }
+                    SettingsRow("Full refresh every", if (settings.fullRefreshEveryNPages == 0) "Off" else "${settings.fullRefreshEveryNPages} pages") {
+                        options = Choices("Full refresh every", SettingKey.FULL_REFRESH_INTERVAL,
+                            listOf(Choice("Off", JsonPrimitive(0))) + (1..10).map { Choice("${it} pages", JsonPrimitive(it)) })
+                    }
+                    BasicText("This build uses the device's refresh settings.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = TextStyle(color = palette.foreground, fontSize = 14.sp))
+                }
+                "Backup" -> {
+                    SettingsRow("Export backup", "›", onExport)
+                    SettingsRow("Import backup", "›") { backupChoice = "import" }
+                    SettingsRow("Reset to defaults", "›") { backupChoice = "reset" }
                 }
                 "Apps" -> {
                     val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as RoverApplication
@@ -299,6 +312,19 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     if ((hiddenPage + 1) * 8 < hidden.size) SettingsRow("Next page", "›") { hiddenPage++ }
                 }
             }
+        }
+        if (backupChoice == "import") {
+            ActionOverlay("Import backup", listOf(
+                "Theme only" to { backupChoice = null; onImport(true) },
+                "Everything" to { backupChoice = null; onImport(false) },
+                "Cancel" to { backupChoice = null }
+            )) { backupChoice = null }
+        }
+        if (backupChoice == "reset") {
+            ActionOverlay("Reset to defaults?", listOf(
+                "Reset" to { backupChoice = null; onReset() },
+                "Cancel" to { backupChoice = null }
+            )) { backupChoice = null }
         }
         options?.let { menu ->
             val actions = menu.choices.map { choice -> choice.label to { onUpdate(menu.key, choice.value); options = null } }.toMutableList()

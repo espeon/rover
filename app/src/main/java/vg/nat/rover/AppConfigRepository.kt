@@ -77,7 +77,8 @@ internal data class AppSettings(
     val backgroundOptions: BackgroundOptions = BackgroundOptions(),
     val search: SearchOptions = SearchOptions(),
     val letterIndex: LetterIndexOptions = LetterIndexOptions(),
-    val status: StatusOptions = StatusOptions()
+    val status: StatusOptions = StatusOptions(),
+    val fullRefreshEveryNPages: Int = 0
 )
 
 internal enum class SettingKey(val path: List<String>) {
@@ -127,7 +128,8 @@ internal enum class SettingKey(val path: List<String>) {
     STATUS_ITEMS(listOf("theme", "status", "items")),
     STATUS_CLOCK_PATTERN(listOf("theme", "status", "clockPattern")),
     STATUS_DATE_PATTERN(listOf("theme", "status", "datePattern")),
-    STATUS_SEPARATOR(listOf("theme", "status", "separator"))
+    STATUS_SEPARATOR(listOf("theme", "status", "separator")),
+    FULL_REFRESH_INTERVAL(listOf("eink", "fullRefreshEveryNPages"))
 }
 
 internal class AppConfigRepository(private val file: File) {
@@ -143,11 +145,29 @@ internal class AppConfigRepository(private val file: File) {
     private val mutableState = MutableStateFlow(parseApps(document))
     val state: StateFlow<AppSettings> = mutableState
 
-    fun update(transform: (AppSettings) -> AppSettings) = write(transform, emptyMap())
+    @Synchronized fun snapshot(): JsonObject {
+        if (newerCurrent || (!validCurrent && isNewer(backup))) throw java.io.IOException("Config version is newer than this app")
+        return document
+    }
+
+    fun validate(root: JsonObject): AppSettings {
+        val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
+            ?: throw java.io.IOException("Backup has no valid config version")
+        if (version > 1) throw java.io.IOException("Backup was made with a newer version of rover")
+        if (version != 1) throw java.io.IOException("Unsupported config version")
+        return try { parseApps(root) } catch (failure: Exception) { throw java.io.IOException("Invalid backup config", failure) }
+    }
+
+    @Synchronized fun replace(root: JsonObject) {
+        val next = validate(root)
+        persist(root, next)
+    }
+
+    @Synchronized fun update(transform: (AppSettings) -> AppSettings) = write(transform, emptyMap())
 
     fun updateSetting(key: SettingKey, value: kotlinx.serialization.json.JsonElement) = updateSettings(mapOf(key to value))
 
-    fun updateSettings(values: Map<SettingKey, kotlinx.serialization.json.JsonElement>) {
+    @Synchronized fun updateSettings(values: Map<SettingKey, kotlinx.serialization.json.JsonElement>) {
         val next = values.entries.fold(document) { root, (key, value) -> replacePath(root, key.path, value) }
         write({ parseApps(next) }, emptyMap(), next)
     }
@@ -158,7 +178,7 @@ internal class AppConfigRepository(private val file: File) {
     fun updateAppOverride(key: String, field: AppOverrideField, value: kotlinx.serialization.json.JsonElement) =
         updateAppOverrides(key, mapOf(field to value))
 
-    fun updateAppOverrides(key: String, values: Map<AppOverrideField, kotlinx.serialization.json.JsonElement>) {
+    @Synchronized fun updateAppOverrides(key: String, values: Map<AppOverrideField, kotlinx.serialization.json.JsonElement>) {
         val next = values.entries.fold(document) { root, (field, value) ->
             replacePath(root, listOf("apps", "overrides", key, field.key), value)
         }
@@ -171,12 +191,12 @@ internal class AppConfigRepository(private val file: File) {
         return JsonObject(root + (name to child))
     }
 
-    private fun updatePath(path: List<String>, value: kotlinx.serialization.json.JsonElement) {
+    @Synchronized private fun updatePath(path: List<String>, value: kotlinx.serialization.json.JsonElement) {
         val nextDocument = replacePath(document, path, value)
         write({ parseApps(nextDocument) }, emptyMap(), nextDocument)
     }
 
-    fun remapComponents(replacements: Map<String, String>) = write({ current ->
+    @Synchronized fun remapComponents(replacements: Map<String, String>) = write({ current ->
         val pins = current.pinnedPages.flatten().map { replacements[it] ?: it }.distinct()
         val hidden = current.hidden.map { replacements[it] ?: it }.toSet()
         val labels = current.labels.toMutableMap()
@@ -214,6 +234,11 @@ internal class AppConfigRepository(private val file: File) {
             "overrides" to overrides
         ))
         val updated = JsonObject(base + ("apps" to newApps))
+        persist(updated, next)
+    }
+
+    private fun persist(updated: JsonObject, next: AppSettings) {
+        if (newerCurrent || (!validCurrent && isNewer(backup))) throw java.io.IOException("Config version is newer than this app")
         val temp = File(file.parentFile, "${file.name}.tmp")
         file.parentFile?.mkdirs()
         temp.outputStream().use { stream ->
@@ -247,6 +272,7 @@ internal class AppConfigRepository(private val file: File) {
         val drawer = theme?.get("drawer") as? JsonObject
         val colors = theme?.get("colors") as? JsonObject
         val input = root["input"] as? JsonObject
+        val eink = root["eink"] as? JsonObject
         val icons = theme?.get("icons") as? JsonObject
         val backgroundSettings = theme?.get("background") as? JsonObject
         val fontSettings = theme?.get("fonts") as? JsonObject
@@ -336,6 +362,7 @@ internal class AppConfigRepository(private val file: File) {
                 enabled = letterIndex?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true,
                 side = letterIndex.string("side", "right", setOf("left", "right"))
             ),
+            fullRefreshEveryNPages = eink.number("fullRefreshEveryNPages", 0, 0..100),
             status = StatusOptions(
                 enabled = status?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false,
                 position = status.string("position", "top", setOf("top", "bottom")),

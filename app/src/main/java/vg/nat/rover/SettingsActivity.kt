@@ -13,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
@@ -37,7 +38,44 @@ class SettingsActivity : ComponentActivity() {
     private var apps by mutableStateOf<List<LauncherActivityInfo>>(emptyList())
     private var error by mutableStateOf<String?>(null)
     private var fontTarget: TextElement? = null
+    private var backupThemeOnly = false
+    private var busy by mutableStateOf(false)
+    private val backup by lazy { RoverBackup(config, (application as RoverApplication).assets) }
     private val imports = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) imports.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Unable to write backup")
+                    backup.export(output)
+                }
+                error = "Backup exported"
+            } catch (failure: java.io.IOException) {
+                error = failure.message ?: "Unable to export backup"
+            } catch (_: SecurityException) {
+                error = "Unable to write backup"
+            } finally { busy = false }
+        }
+    }
+    private val backupPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) imports.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Unable to read backup")
+                    backup.import(input, backupThemeOnly)
+                }
+                error = "Backup imported"
+            } catch (failure: java.io.IOException) {
+                error = failure.message ?: "Unable to import backup"
+            } catch (_: SecurityException) {
+                error = "Unable to read backup"
+            } catch (_: IllegalArgumentException) {
+                error = "Invalid backup"
+            } finally { busy = false }
+        }
+    }
     private val fontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val element = fontTarget
         fontTarget = null
@@ -98,6 +136,7 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
         fontTarget = savedInstanceState?.getString("fontTarget")?.let { value -> TextElement.entries.firstOrNull { it.key == value } }
+        backupThemeOnly = savedInstanceState?.getBoolean("backupThemeOnly") ?: false
         overridePendingTransition(0, 0)
         setContent {
             val settings by config.state.collectAsState()
@@ -121,7 +160,20 @@ class SettingsActivity : ComponentActivity() {
                     }, {
                         backgroundPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
                         overridePendingTransition(0, 0)
+                    }, {
+                        exportPicker.launch("rover-backup.rover")
+                        overridePendingTransition(0, 0)
+                    }, { themeOnly ->
+                        backupThemeOnly = themeOnly
+                        backupPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                        overridePendingTransition(0, 0)
+                    }, {
+                        try { backup.reset() } catch (_: java.io.IOException) { error = "Unable to reset settings" }
                     })
+                    if (busy) {
+                        BackHandler { }
+                        ActionOverlay("Working…", emptyList()) { }
+                    }
                     error?.let { message -> ActionOverlay(message, listOf("OK" to { error = null })) { error = null } }
                 }
             }
@@ -135,6 +187,7 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         fontTarget?.let { outState.putString("fontTarget", it.key) }
+        outState.putBoolean("backupThemeOnly", backupThemeOnly)
         super.onSaveInstanceState(outState)
     }
 

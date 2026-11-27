@@ -8,6 +8,11 @@ import java.io.InputStream
 import java.util.UUID
 
 internal class AssetStore(private val root: File) {
+    fun stagingDirectory(): File {
+        if (!root.isDirectory && !root.mkdirs()) throw java.io.IOException("Unable to create asset directory")
+        return java.nio.file.Files.createTempDirectory(root.toPath(), "restore-").toFile()
+    }
+
     fun resolve(relative: String): File? {
         if (File(relative).isAbsolute) return null
         val base = root.canonicalFile

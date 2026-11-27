@@ -233,7 +233,7 @@ class HomeActivity : ComponentActivity() {
                     }
                     if (drawerOpen) {
                         Drawer(drawerApps, page, settings, searchQuery, { searchQuery = it; page = 0 }, ::launchApp,
-                            { app -> openMenu(app, pinned = false) }, { hiddenPage = 0; showingHidden = true }, { page = it })
+                            { app -> openMenu(app, pinned = false) }, { hiddenPage = 0; showingHidden = true }, ::setDrawerPage)
                     } else if (settings.status.enabled) {
                         Column(Modifier.fillMaxSize()) {
                             if (settings.status.position == "top") StatusView(settings, statusState)
@@ -349,6 +349,7 @@ class HomeActivity : ComponentActivity() {
 
     private fun refreshApps() {
         (application as RoverApplication).icons.clear()
+        pinnedPage = movePage(pinnedPage, 0, config.state.value.pinnedPages.size)
         val collator = Collator.getInstance()
         apps = launcherApps.getActivityList(null, Process.myUserHandle())
             .sortedWith { a, b -> collator.compare(a.label.toString(), b.label.toString()) }
@@ -378,7 +379,16 @@ class HomeActivity : ComponentActivity() {
     }
     private fun openDrawer() { error = null; searchQuery = ""; page = 0; drawerOpen = true }
     private fun closeDrawer() { drawerOpen = false; searchQuery = ""; page = 0 }
-    private fun changePage(offset: Int) { page = movePage(page, offset, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows)) }
+    private val pageRefreshCounter = PageRefreshCounter()
+    private val einkRefresher: EinkRefresher = NoOpEinkRefresher
+    private fun setDrawerPage(next: Int) {
+        val previous = page
+        page = next
+        if (pageRefreshCounter.changed(previous, next, config.state.value.fullRefreshEveryNPages)) {
+            window.decorView.post { einkRefresher.fullRefresh(window.decorView) }
+        }
+    }
+    private fun changePage(offset: Int) { setDrawerPage(movePage(page, offset, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows))) }
     private fun changePinnedPage(offset: Int) { pinnedPage = movePage(pinnedPage, offset, config.state.value.pinnedPages.size) }
     private fun openMenu(app: LauncherActivityInfo, pinned: Boolean) { menuApp = app; menuPinned = pinned }
     private fun closeMenu() { menuApp = null; renaming = false; choosingPage = false; choosingIconMode = false; choosingDisplay = false }
