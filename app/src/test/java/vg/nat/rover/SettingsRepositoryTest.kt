@@ -32,6 +32,14 @@ class SettingsRepositoryTest {
         assertEquals(64, settings.swipeThresholdDp)
         assertEquals(listOf(93), settings.pageNextKeys)
         assertEquals(listOf(92), settings.pagePrevKeys)
+        assertEquals(true, settings.search.enabled)
+        assertEquals("top", settings.search.position)
+        assertEquals(false, settings.search.autoOpenKeyboard)
+        assertEquals(false, settings.search.includeHidden)
+        assertEquals(true, settings.search.launchOnEnter)
+        assertEquals(true, settings.letterIndex.enabled)
+        assertEquals("right", settings.letterIndex.side)
+        assertEquals(false, settings.status.enabled)
     }
 
     @Test fun settingChangeSurvivesRestartAndPreservesOtherConfig() {

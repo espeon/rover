@@ -2,6 +2,10 @@ package vg.nat.rover
 
 import android.app.ActivityOptions
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.content.ComponentName
 import android.net.Uri
 import android.provider.Settings
@@ -32,10 +36,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,6 +63,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,10 +85,29 @@ class HomeActivity : ComponentActivity() {
     private val config by lazy { (application as RoverApplication).config }
     private var apps by mutableStateOf<List<LauncherActivityInfo>>(emptyList())
     private var drawerOpen by mutableStateOf(false)
+    private var searchQuery by mutableStateOf("")
     private var page by mutableIntStateOf(0)
     private var error by mutableStateOf<String?>(null)
     private var backgroundGeneration by mutableIntStateOf(0)
     private var backgroundPending = false
+    private val statusState = StatusState(System.currentTimeMillis())
+    private var statusRegistered = false
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_TIME_TICK -> {
+                    val now = System.currentTimeMillis()
+                    val items = config.state.value.status.items
+                    val zone = java.time.ZoneId.systemDefault()
+                    val previousDate = java.time.Instant.ofEpochMilli(statusState.minuteMillis).atZone(zone).toLocalDate()
+                    val currentDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                    if ("clock" in items || previousDate != currentDate) statusState.tick(now)
+                }
+                Intent.ACTION_BATTERY_CHANGED -> statusState.updateBattery(
+                    intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1))
+            }
+        }
+    }
     private val backgroundGate = ViewTreeObserver.OnPreDrawListener { !backgroundPending }
     private var pinnedPage by mutableIntStateOf(0)
     private var menuApp by mutableStateOf<LauncherActivityInfo?>(null)
@@ -130,29 +157,28 @@ class HomeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setDecorFitsSystemWindows(false)
         imageTarget = savedInstanceState?.getString("imageTarget")
         imageTargetPinned = savedInstanceState?.getBoolean("imageTargetPinned") ?: false
         window.decorView.viewTreeObserver.addOnPreDrawListener(backgroundGate)
         overridePendingTransition(0, 0)
         setContent {
-            CompositionLocalProvider(LocalIndication provides NoIndication) {
+            CompositionLocalProvider(LocalIndication provides NoIndication, LocalCursorBlinkEnabled provides false) {
                 val settings by config.state.collectAsState()
                 val palette = remember(settings.background, settings.foreground, settings.accent, settings.pressedFeedback) { settings.palette() }
                 CompositionLocalProvider(LocalPalette provides palette) {
-                val drawerApps = remember(apps, settings) {
-                    val collator = Collator.getInstance()
-                    apps.filter { it.key() !in settings.hidden }.sortedWith { a, b ->
-                        collator.compare(a.displayLabel(settings), b.displayLabel(settings))
-                    }
-                }
+                val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                val drawerApps = remember(apps, settings, searchQuery, locale) { filterDrawerApps(apps, settings, searchQuery, locale) }
                 BackHandler {
                     if (showingHidden) showingHidden = false else if (menuApp != null) closeMenu() else if (drawerOpen) closeDrawer() else error = null
                 }
                 val threshold = with(LocalDensity.current) { settings.swipeThresholdDp.dp.toPx() }
                 val focusRequester = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                LaunchedEffect(drawerOpen, settings.search.enabled, settings.search.autoOpenKeyboard) {
+                    if (!drawerOpen || !settings.search.enabled || !settings.search.autoOpenKeyboard) focusRequester.requestFocus()
+                }
                 Box(
-                    Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing)
+                    Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                         .onPreviewKeyEvent { event ->
                             val key = event.nativeKeyEvent
                             if (drawerOpen && menuApp == null && !showingHidden && (key.keyCode in settings.pageNextKeys || key.keyCode in settings.pagePrevKeys)) {
@@ -206,9 +232,17 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
                     if (drawerOpen) {
-                        Drawer(drawerApps, page, settings, ::launchApp, { app -> openMenu(app, pinned = false) }) {
-                            hiddenPage = 0
-                            showingHidden = true
+                        Drawer(drawerApps, page, settings, searchQuery, { searchQuery = it; page = 0 }, ::launchApp,
+                            { app -> openMenu(app, pinned = false) }, { hiddenPage = 0; showingHidden = true }, { page = it })
+                    } else if (settings.status.enabled) {
+                        Column(Modifier.fillMaxSize()) {
+                            if (settings.status.position == "top") StatusView(settings, statusState)
+                            Box(Modifier.weight(1f)) {
+                                Home(settings.pinnedPages, pinnedPage, apps, settings, { pinnedPage = it }, ::launchApp) { app ->
+                                    openMenu(app, pinned = true)
+                                }
+                            }
+                            if (settings.status.position == "bottom") StatusView(settings, statusState)
                         }
                     } else {
                         Home(settings.pinnedPages, pinnedPage, apps, settings, { pinnedPage = it }, ::launchApp) { app ->
@@ -270,11 +304,24 @@ class HomeActivity : ComponentActivity() {
         super.onResume()
         backgroundPending = config.state.value.backgroundType == "image" && !drawerOpen
         backgroundGeneration++
+        val status = config.state.value.status
+        if (status.enabled) {
+            statusState.tick(System.currentTimeMillis())
+            val filter = IntentFilter()
+            if (status.items.any { it == "clock" || it == "date" }) filter.addAction(Intent.ACTION_TIME_TICK)
+            if ("battery" in status.items) filter.addAction(Intent.ACTION_BATTERY_CHANGED)
+            if (filter.countActions() > 0) {
+                registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                statusRegistered = true
+                if ("battery" in status.items) statusState.readBattery(this)
+            }
+        }
         launcherApps.registerCallback(callback)
         refreshApps()
     }
 
     override fun onPause() {
+        if (statusRegistered) { unregisterReceiver(statusReceiver); statusRegistered = false }
         launcherApps.unregisterCallback(callback)
         super.onPause()
     }
@@ -324,9 +371,13 @@ class HomeActivity : ComponentActivity() {
         overridePendingTransition(0, 0)
     }
 
-    private fun visibleAppCount(): Int = apps.count { it.key() !in config.state.value.hidden }
-    private fun openDrawer() { error = null; page = 0; drawerOpen = true }
-    private fun closeDrawer() { drawerOpen = false; page = 0 }
+    private fun visibleAppCount(): Int {
+        val settings = config.state.value
+        return apps.count { app -> searchIncludes(app.key() in settings.hidden, settings.search.includeHidden, searchQuery) &&
+            matchesSearch(searchQuery, app.displayLabel(settings), app.label.toString()) }
+    }
+    private fun openDrawer() { error = null; searchQuery = ""; page = 0; drawerOpen = true }
+    private fun closeDrawer() { drawerOpen = false; searchQuery = ""; page = 0 }
     private fun changePage(offset: Int) { page = movePage(page, offset, pageCount(visibleAppCount(), config.state.value.columns * config.state.value.rows)) }
     private fun changePinnedPage(offset: Int) { pinnedPage = movePage(pinnedPage, offset, config.state.value.pinnedPages.size) }
     private fun openMenu(app: LauncherActivityInfo, pinned: Boolean) { menuApp = app; menuPinned = pinned }
@@ -378,7 +429,8 @@ class HomeActivity : ComponentActivity() {
             add("Display mode…" to { choosingDisplay = true })
         } else {
             add("Pin" to { updateApps { it.pin(key) }; closeMenu() })
-            add("Hide" to { updateApps { it.hide(key) }; closeMenu() })
+            if (key in config.state.value.hidden) add("Unhide" to { updateApps { it.unhide(key) }; closeMenu() })
+            else add("Hide" to { updateApps { it.hide(key) }; closeMenu() })
         }
         add("Rename" to { renaming = true })
         add("Icon mode…" to { choosingIconMode = true })

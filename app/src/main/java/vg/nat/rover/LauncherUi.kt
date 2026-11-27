@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -142,12 +145,17 @@ private fun appIcon(app: LauncherActivityInfo, settings: AppSettings, mode: Stri
 }
 
 @Composable
-internal fun Drawer(apps: List<LauncherActivityInfo>, page: Int, settings: AppSettings,
-    onLaunch: (LauncherActivityInfo) -> Unit, onMenu: (LauncherActivityInfo) -> Unit, onHidden: () -> Unit) {
+internal fun Drawer(apps: List<LauncherActivityInfo>, page: Int, settings: AppSettings, query: String,
+    onQuery: (String) -> Unit, onLaunch: (LauncherActivityInfo) -> Unit, onMenu: (LauncherActivityInfo) -> Unit,
+    onHidden: () -> Unit, onPage: (Int) -> Unit) {
     val palette = LocalPalette.current
     val pageSize = settings.columns * settings.rows
     val visibleApps = apps.drop(page * pageSize).take(pageSize)
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
+    val locale = LocalConfiguration.current.locales[0]
+    val letters = remember(apps, settings.labels, pageSize, locale) { letterPages(apps.map { it.displayLabel(settings) }, pageSize, locale) }
+    val density = LocalDensity.current
+    val keyboardTarget = if (settings.search.position == "bottom") with(density) { WindowInsets.imeAnimationTarget.getBottom(density).toDp() } else 0.dp
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp).padding(bottom = keyboardTarget)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             BasicText("Apps", Modifier.padding(start = 4.dp),
@@ -157,21 +165,34 @@ internal fun Drawer(apps: List<LauncherActivityInfo>, page: Int, settings: AppSe
                     style = TextStyle(color = palette.foreground, fontSize = 16.sp))
             }
         }
-        if (apps.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                BasicText("No visible apps. Open Hidden apps to restore them.", style = TextStyle(color = palette.foreground, fontSize = 18.sp))
-            }
-        } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
-            repeat(settings.rows) { row ->
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    repeat(settings.columns) { column ->
-                        val app = visibleApps.getOrNull(row * settings.columns + column)
-                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                            if (app != null) AppCell(app, settings, onLaunch, onMenu)
+        if (settings.search.enabled && settings.search.position == "top") {
+            DrawerSearch(query, settings, onQuery) { apps.firstOrNull()?.let(onLaunch) }
+        }
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            val showIndex = settings.letterIndex.enabled && query.isBlank() && letters.isNotEmpty()
+            if (showIndex && settings.letterIndex.side == "left") LetterIndex(letters, settings, onPage)
+            if (apps.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    val message = if (query.isNotBlank()) "No apps found" else if (settings.hidden.isNotEmpty())
+                        "No visible apps. Open Hidden apps to restore them." else "No apps available"
+                    BasicText(message, style = TextStyle(color = palette.foreground, fontSize = 18.sp))
+                }
+            } else Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceEvenly) {
+                repeat(settings.rows) { row ->
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        repeat(settings.columns) { column ->
+                            val app = visibleApps.getOrNull(row * settings.columns + column)
+                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                if (app != null) AppCell(app, settings, onLaunch, onMenu)
+                            }
                         }
                     }
                 }
             }
+            if (showIndex && settings.letterIndex.side == "right") LetterIndex(letters, settings, onPage)
+        }
+        if (settings.search.enabled && settings.search.position == "bottom") {
+            DrawerSearch(query, settings, onQuery) { apps.firstOrNull()?.let(onLaunch) }
         }
         when (settings.pageIndicator) {
             "text" -> BasicText("${page + 1} / ${pageCount(apps.size, pageSize)}", Modifier.fillMaxWidth(),
@@ -182,6 +203,44 @@ internal fun Drawer(apps: List<LauncherActivityInfo>, page: Int, settings: AppSe
                         drawCircle(if (index == page) palette.accent else palette.foreground, radius = if (index == page) 4.dp.toPx() else 2.dp.toPx())
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerSearch(query: String, settings: AppSettings, onQuery: (String) -> Unit, onEnter: () -> Unit) {
+    val palette = LocalPalette.current
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(settings.search.autoOpenKeyboard) {
+        if (settings.search.autoOpenKeyboard) { focus.requestFocus(); keyboard?.show() }
+    }
+    BasicTextField(query, onQuery, Modifier.fillMaxWidth().padding(vertical = 8.dp).border(1.dp, palette.foreground, RoundedCornerShape(8.dp))
+        .padding(horizontal = 12.dp, vertical = 10.dp).focusRequester(focus).semantics { contentDescription = "Search apps" },
+        singleLine = true, cursorBrush = SolidColor(Color.Unspecified),
+        textStyle = roverTextStyle(settings.fonts.getValue(TextElement.SEARCH), palette.foreground),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { if (settings.search.launchOnEnter) onEnter() }),
+        decorationBox = { inner ->
+            Box {
+                if (query.isEmpty()) BasicText("Search apps", style = roverTextStyle(settings.fonts.getValue(TextElement.SEARCH), palette.foreground))
+                inner()
+            }
+        })
+}
+
+@Composable
+private fun LetterIndex(letters: Map<String, Int>, settings: AppSettings, onPage: (Int) -> Unit) {
+    val palette = LocalPalette.current
+    val spec = settings.fonts.getValue(TextElement.INDEX)
+    val locale = LocalConfiguration.current.locales[0]
+    Column(Modifier.fillMaxHeight().width(32.dp).semantics { contentDescription = "Letter index" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+        letters.forEach { (letter, page) ->
+            Box(Modifier.weight(1f).fillMaxWidth().pressable { onPage(page) }, contentAlignment = Alignment.Center) {
+                BasicText(applyTextCase(letter, spec.letterCase, locale), maxLines = 1,
+                    style = roverTextStyle(spec, palette.foreground, TextAlign.Center))
             }
         }
     }
@@ -250,7 +309,7 @@ internal fun RenameOverlay(initial: String, onSave: (String) -> Unit, onDismiss:
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(16.dp)) {
             BasicText("Rename app", style = TextStyle(color = palette.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium))
             BasicTextField(value, { value = it }, Modifier.fillMaxWidth().padding(vertical = 16.dp).border(1.dp, palette.foreground)
-                .padding(8.dp).focusRequester(requester), singleLine = true, cursorBrush = SolidColor(Color.Transparent),
+                .padding(8.dp).focusRequester(requester), singleLine = true, cursorBrush = SolidColor(Color.Unspecified),
                 textStyle = TextStyle(color = palette.foreground, fontSize = 18.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onSave(value.trim()) }))

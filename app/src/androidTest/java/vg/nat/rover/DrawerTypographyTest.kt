@@ -20,7 +20,7 @@ class DrawerTypographyTest {
             .firstOrNull { it.label.toString() != "Apps" }
         assumeTrue("This device needs a launchable app", app != null)
         val settings = AppSettings()
-        compose.setContent { Drawer(listOf(app!!), 0, settings, {}, {}, {}) }
+        compose.setContent { Drawer(listOf(app!!), 0, settings, "", {}, {}, {}, {}, {}) }
         val header = compose.onNodeWithText("Apps").getUnclippedBoundsInRoot()
         val label = compose.onNodeWithText(app!!.displayLabel(settings), useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue((header.bottom - header.top).value > (label.bottom - label.top).value)

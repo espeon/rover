@@ -34,6 +34,13 @@ internal data class TextSpec(
     val letterSpacingEm: Float = 0f, val letterCase: String = "asIs"
 )
 
+internal data class SearchOptions(
+    val enabled: Boolean = true, val position: String = "top", val autoOpenKeyboard: Boolean = false,
+    val includeHidden: Boolean = false, val launchOnEnter: Boolean = true
+)
+
+internal data class LetterIndexOptions(val enabled: Boolean = true, val side: String = "right")
+
 internal data class AppSettings(
     val pinnedPages: List<List<String>> = listOf(emptyList()),
     val hidden: Set<String> = emptySet(),
@@ -67,7 +74,10 @@ internal data class AppSettings(
     val customImages: Map<String, String> = emptyMap(),
     val displayModes: Map<String, String> = emptyMap(),
     val backgroundType: String = "solid",
-    val backgroundOptions: BackgroundOptions = BackgroundOptions()
+    val backgroundOptions: BackgroundOptions = BackgroundOptions(),
+    val search: SearchOptions = SearchOptions(),
+    val letterIndex: LetterIndexOptions = LetterIndexOptions(),
+    val status: StatusOptions = StatusOptions()
 )
 
 internal enum class SettingKey(val path: List<String>) {
@@ -103,7 +113,21 @@ internal enum class SettingKey(val path: List<String>) {
     BOOST_CONTRAST(listOf("theme", "background", "boost", "contrast")),
     POSTERIZE_LEVELS(listOf("theme", "background", "boost", "posterizeLevels")),
     SCRIM_COLOR(listOf("theme", "background", "scrim", "color")),
-    SCRIM_OPACITY(listOf("theme", "background", "scrim", "opacity"))
+    SCRIM_OPACITY(listOf("theme", "background", "scrim", "opacity")),
+    SEARCH_ENABLED(listOf("theme", "drawer", "search", "enabled")),
+    SEARCH_POSITION(listOf("theme", "drawer", "search", "position")),
+    SEARCH_AUTO_KEYBOARD(listOf("theme", "drawer", "search", "autoOpenKeyboard")),
+    SEARCH_INCLUDE_HIDDEN(listOf("theme", "drawer", "search", "includeHidden")),
+    SEARCH_LAUNCH_ON_ENTER(listOf("theme", "drawer", "search", "launchOnEnter")),
+    INDEX_ENABLED(listOf("theme", "drawer", "letterIndex", "enabled")),
+    INDEX_SIDE(listOf("theme", "drawer", "letterIndex", "side")),
+    STATUS_ENABLED(listOf("theme", "status", "enabled")),
+    STATUS_POSITION(listOf("theme", "status", "position")),
+    STATUS_ALIGNMENT(listOf("theme", "status", "alignment")),
+    STATUS_ITEMS(listOf("theme", "status", "items")),
+    STATUS_CLOCK_PATTERN(listOf("theme", "status", "clockPattern")),
+    STATUS_DATE_PATTERN(listOf("theme", "status", "datePattern")),
+    STATUS_SEPARATOR(listOf("theme", "status", "separator"))
 }
 
 internal class AppConfigRepository(private val file: File) {
@@ -226,6 +250,9 @@ internal class AppConfigRepository(private val file: File) {
         val icons = theme?.get("icons") as? JsonObject
         val backgroundSettings = theme?.get("background") as? JsonObject
         val fontSettings = theme?.get("fonts") as? JsonObject
+        val search = drawer?.get("search") as? JsonObject
+        val letterIndex = drawer?.get("letterIndex") as? JsonObject
+        val status = theme?.get("status") as? JsonObject
         val boost = backgroundSettings?.get("boost") as? JsonObject
         val scrim = backgroundSettings?.get("scrim") as? JsonObject
         fun JsonObject?.string(name: String, default: String, allowed: Set<String>): String =
@@ -297,6 +324,26 @@ internal class AppConfigRepository(private val file: File) {
                 posterizeLevels = boost.number("posterizeLevels", 0, 0..16).let { if (it < 2) 0 else it },
                 scrimColor = scrim.color("color", "#FFFFFF"),
                 scrimOpacity = scrim?.get("opacity")?.jsonPrimitive?.floatOrNull?.coerceIn(0f, 1f) ?: 0f
+            ),
+            search = SearchOptions(
+                enabled = search?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true,
+                position = search.string("position", "top", setOf("top", "bottom")),
+                autoOpenKeyboard = search?.get("autoOpenKeyboard")?.jsonPrimitive?.booleanOrNull ?: false,
+                includeHidden = search?.get("includeHidden")?.jsonPrimitive?.booleanOrNull ?: false,
+                launchOnEnter = search?.get("launchOnEnter")?.jsonPrimitive?.booleanOrNull ?: true
+            ),
+            letterIndex = LetterIndexOptions(
+                enabled = letterIndex?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true,
+                side = letterIndex.string("side", "right", setOf("left", "right"))
+            ),
+            status = StatusOptions(
+                enabled = status?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false,
+                position = status.string("position", "top", setOf("top", "bottom")),
+                alignment = status.string("alignment", "start", setOf("start", "center", "end")),
+                items = status?.get("items")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { item -> item in setOf("clock", "date", "battery") } }?.distinct() ?: listOf("clock", "date", "battery"),
+                clockPattern = status?.get("clockPattern")?.jsonPrimitive?.contentOrNull ?: "HH:mm",
+                datePattern = status?.get("datePattern")?.jsonPrimitive?.contentOrNull ?: "EEE d MMM",
+                separator = status?.get("separator")?.jsonPrimitive?.contentOrNull ?: "  ·  "
             )
         )
     }

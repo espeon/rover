@@ -47,7 +47,7 @@ class LiveSettingsTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.getSystemService(LauncherApps::class.java).getActivityList(null, Process.myUserHandle()).firstOrNull()
         assumeTrue("This device needs a launchable app", app != null)
-        compose.setContent { Drawer(listOf(app!!), 0, AppSettings(cell = "icon"), {}, {}, {}) }
+        compose.setContent { Drawer(listOf(app!!), 0, AppSettings(cell = "icon"), "", {}, {}, {}, {}, {}) }
         compose.onNodeWithContentDescription(app!!.label.toString()).assertExists()
     }
 }

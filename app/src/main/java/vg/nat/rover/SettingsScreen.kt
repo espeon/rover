@@ -67,6 +67,7 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
     var fontElement by remember { mutableStateOf<TextElement?>(null) }
     var choosingFont by remember { mutableStateOf(false) }
     var editingColor by remember { mutableStateOf<SettingKey?>(null) }
+    var editingText by remember { mutableStateOf<SettingKey?>(null) }
     var capturing by remember { mutableStateOf<SettingKey?>(null) }
     var captureError by remember { mutableStateOf<String?>(null) }
     var hiddenPage by remember { mutableIntStateOf(0) }
@@ -82,9 +83,11 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
             fontOptions != null -> fontOptions = null
             fontElement != null -> fontElement = null
             editingColor != null -> editingColor = null
+            editingText != null -> editingText = null
             options != null -> options = null
             capturing != null -> { capturing = null; captureError = null }
             section == "Hidden apps" || section == "App names" -> section = "Apps"
+            section == "Search" || section == "Letter index" -> section = "Drawer"
             section != null -> section = null
             else -> onClose()
         }
@@ -105,14 +108,14 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(if (section == null) "Close" else "‹ Settings", Modifier.clip(RoundedCornerShape(6.dp))
-                    .pressable { if (fontElement != null) fontElement = null else if (section == null) onClose() else if (section == "Hidden apps" || section == "App names") section = "Apps" else section = null }.padding(10.dp),
+                    .pressable { if (fontElement != null) fontElement = null else if (section == null) onClose() else if (section == "Hidden apps" || section == "App names") section = "Apps" else if (section == "Search" || section == "Letter index") section = "Drawer" else section = null }.padding(10.dp),
                     style = TextStyle(color = palette.foreground, fontSize = 16.sp))
                 BasicText(fontElement?.key?.replaceFirstChar { it.uppercase() } ?: section ?: "Settings", Modifier.padding(start = 16.dp),
                     style = TextStyle(color = palette.foreground, fontSize = 22.sp, fontWeight = FontWeight.Medium))
             }
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).height(1.dp).background(palette.foreground))
             when (section) {
-                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Input", "Apps").forEach { name ->
+                null -> listOf("Layout", "Drawer", "Typography", "Colors", "Background", "Icons", "Status line", "Input", "Apps").forEach { name ->
                     SettingsRow(name, "›") { section = name }
                 }
                 "Layout" -> {
@@ -144,6 +147,27 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                         (2..10).map { Choice("${it * 8} dp", JsonPrimitive(it * 8)) }) }
                     SettingsRow("Page indicator", settings.pageIndicator) { options = Choices("Page indicator", SettingKey.PAGE_INDICATOR,
                         strings("None" to "none", "Text" to "text", "Dots" to "dots")) }
+                    SettingsRow("Search", "›") { section = "Search" }
+                    SettingsRow("Letter index", "›") { section = "Letter index" }
+                }
+                "Search" -> {
+                    SettingsRow("Show search", if (settings.search.enabled) "On" else "Off") { onUpdate(SettingKey.SEARCH_ENABLED, JsonPrimitive(!settings.search.enabled)) }
+                    SettingsRow("Position", settings.search.position) { options = Choices("Position", SettingKey.SEARCH_POSITION,
+                        strings("Top" to "top", "Bottom" to "bottom")) }
+                    SettingsRow("Open keyboard automatically", if (settings.search.autoOpenKeyboard) "On" else "Off") {
+                        onUpdate(SettingKey.SEARCH_AUTO_KEYBOARD, JsonPrimitive(!settings.search.autoOpenKeyboard))
+                    }
+                    SettingsRow("Include hidden apps", if (settings.search.includeHidden) "On" else "Off") {
+                        onUpdate(SettingKey.SEARCH_INCLUDE_HIDDEN, JsonPrimitive(!settings.search.includeHidden))
+                    }
+                    SettingsRow("Open first result on Enter", if (settings.search.launchOnEnter) "On" else "Off") {
+                        onUpdate(SettingKey.SEARCH_LAUNCH_ON_ENTER, JsonPrimitive(!settings.search.launchOnEnter))
+                    }
+                }
+                "Letter index" -> {
+                    SettingsRow("Show letter index", if (settings.letterIndex.enabled) "On" else "Off") { onUpdate(SettingKey.INDEX_ENABLED, JsonPrimitive(!settings.letterIndex.enabled)) }
+                    SettingsRow("Side", settings.letterIndex.side) { options = Choices("Side", SettingKey.INDEX_SIDE,
+                        strings("Left" to "left", "Right" to "right")) }
                 }
                 "Typography" -> {
                     val element = fontElement
@@ -213,6 +237,33 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                     SettingsRow("Tint", settings.iconTint) { options = Choices("Tint", SettingKey.ICON_TINT,
                         strings("Foreground" to "foreground", "Accent" to "accent")) }
                 }
+                "Status line" -> {
+                    val status = settings.status
+                    fun toggle(item: String) {
+                        val items = if (item in status.items) status.items - item else status.items + item
+                        onUpdate(SettingKey.STATUS_ITEMS, JsonArray(items.map(::JsonPrimitive)))
+                    }
+                    SettingsRow("Show status line", if (status.enabled) "On" else "Off") { onUpdate(SettingKey.STATUS_ENABLED, JsonPrimitive(!status.enabled)) }
+                    SettingsRow("Position", status.position) { options = Choices("Position", SettingKey.STATUS_POSITION,
+                        strings("Top" to "top", "Bottom" to "bottom")) }
+                    SettingsRow("Alignment", status.alignment) { options = Choices("Alignment", SettingKey.STATUS_ALIGNMENT,
+                        strings("Start" to "start", "Center" to "center", "End" to "end")) }
+                    listOf("clock", "date", "battery").forEach { item ->
+                        SettingsRow(item.replaceFirstChar { it.uppercase() }, if (item in status.items) "On" else "Off") { toggle(item) }
+                    }
+                    val orders = listOf(listOf("clock", "date", "battery"), listOf("clock", "battery", "date"),
+                        listOf("date", "clock", "battery"), listOf("date", "battery", "clock"),
+                        listOf("battery", "clock", "date"), listOf("battery", "date", "clock"))
+                        .map { order -> order.filter { it in status.items } }.distinct()
+                    SettingsRow("Order", status.items.joinToString(" · ")) { options = Choices("Order", SettingKey.STATUS_ITEMS,
+                        orders.map { order -> Choice(order.joinToString(" · "), JsonArray(order.map(::JsonPrimitive))) }) }
+                    SettingsRow("Clock format", status.clockPattern) { options = Choices("Clock format", SettingKey.STATUS_CLOCK_PATTERN,
+                        strings("24-hour" to "HH:mm", "12-hour" to "h:mm a")) }
+                    SettingsRow("Date format", status.datePattern) { options = Choices("Date format", SettingKey.STATUS_DATE_PATTERN,
+                        strings("Day month" to "EEE d MMM", "ISO date" to "yyyy-MM-dd")) }
+                    SettingsRow("Separator", status.separator) { options = Choices("Separator", SettingKey.STATUS_SEPARATOR,
+                        strings("Dot" to "  ·  ", "Space" to "  ", "Bar" to "  |  ")) }
+                }
                 "Input" -> {
                     SettingsRow("Swipe threshold", "${settings.swipeThresholdDp} dp") { options = Choices("Swipe threshold", SettingKey.SWIPE_THRESHOLD,
                         (2..16).map { Choice("${it * 16} dp", JsonPrimitive(it * 16)) }) }
@@ -254,6 +305,9 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
             if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT, SettingKey.ICON_TINT, SettingKey.SCRIM_COLOR)) {
                 actions.add("Custom hex…" to { editingColor = menu.key; options = null })
             }
+            if (menu.key in listOf(SettingKey.STATUS_CLOCK_PATTERN, SettingKey.STATUS_DATE_PATTERN, SettingKey.STATUS_SEPARATOR)) {
+                actions.add("Custom…" to { editingText = menu.key; options = null })
+            }
             val swatches = if (menu.key in listOf(SettingKey.BACKGROUND, SettingKey.FOREGROUND, SettingKey.ACCENT, SettingKey.SCRIM_COLOR)) {
                 menu.choices.associate { choice -> choice.label to Color(android.graphics.Color.parseColor((choice.value as JsonPrimitive).content)) }
             } else emptyMap()
@@ -273,6 +327,12 @@ internal fun SettingsScreen(settings: AppSettings, apps: List<LauncherActivityIn
                 "Import font…" to { choosingFont = false; onImportFont(element) },
                 "Use system font" to { choosingFont = false; onFontUpdate(element, TypographyField.FONT, kotlinx.serialization.json.JsonNull) }
             )) { choosingFont = false }
+        }
+        editingText?.let { key ->
+            val value = when (key) { SettingKey.STATUS_CLOCK_PATTERN -> settings.status.clockPattern; SettingKey.STATUS_DATE_PATTERN -> settings.status.datePattern; else -> settings.status.separator }
+            TextValueOverlay(if (key == SettingKey.STATUS_SEPARATOR) "Separator" else "Date and time pattern", value,
+                validate = { text -> key == SettingKey.STATUS_SEPARATOR || runCatching { java.time.format.DateTimeFormatter.ofPattern(text) }.isSuccess },
+                onSave = { text -> onUpdate(key, JsonPrimitive(text)); editingText = null }, onDismiss = { editingText = null })
         }
         editingColor?.let { key ->
             val value = when (key) {
@@ -321,9 +381,39 @@ private fun ColorOverlay(initial: String, onSave: (String) -> Unit, onDismiss: (
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(16.dp)) {
             BasicText("Color", style = TextStyle(color = palette.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium))
             BasicTextField(value, { value = it }, Modifier.fillMaxWidth().padding(vertical = 16.dp).border(1.dp, palette.foreground)
-                .padding(8.dp).focusRequester(requester), singleLine = true, cursorBrush = SolidColor(Color.Transparent),
+                .padding(8.dp).focusRequester(requester), singleLine = true, cursorBrush = SolidColor(Color.Unspecified),
                 textStyle = TextStyle(color = palette.foreground, fontSize = 18.sp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
             if (!valid) BasicText("Use #RRGGBB.", style = TextStyle(color = palette.foreground, fontSize = 16.sp))
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (valid) BasicText("Save", Modifier.clip(RoundedCornerShape(6.dp)).pressable { onSave(value) }.padding(12.dp),
+                    style = TextStyle(color = palette.foreground, fontSize = 18.sp, fontWeight = FontWeight.Medium))
+                BasicText("Cancel", Modifier.clip(RoundedCornerShape(6.dp)).pressable { onDismiss() }.padding(12.dp),
+                    style = TextStyle(color = palette.foreground, fontSize = 18.sp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextValueOverlay(title: String, initial: String, validate: (String) -> Boolean,
+    onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalPalette.current
+    var value by remember(initial) { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val valid = validate(value)
+    LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
+    Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() },
+        contentAlignment = Alignment.TopCenter) {
+        val panel = RoundedCornerShape(14.dp)
+        Column(Modifier.padding(top = 48.dp).widthIn(max = 360.dp).fillMaxWidth(0.95f).clip(panel)
+            .background(palette.background).border(1.dp, palette.foreground, panel)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(16.dp)) {
+            BasicText(title, style = TextStyle(color = palette.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium))
+            BasicTextField(value, { value = it }, Modifier.fillMaxWidth().padding(vertical = 16.dp).border(1.dp, palette.foreground)
+                .padding(8.dp).focusRequester(focus), singleLine = true, cursorBrush = SolidColor(Color.Unspecified),
+                textStyle = TextStyle(color = palette.foreground, fontSize = 18.sp))
+            if (!valid) BasicText("Enter a valid date and time pattern.", style = TextStyle(color = palette.foreground, fontSize = 16.sp))
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 if (valid) BasicText("Save", Modifier.clip(RoundedCornerShape(6.dp)).pressable { onSave(value) }.padding(12.dp),
                     style = TextStyle(color = palette.foreground, fontSize = 18.sp, fontWeight = FontWeight.Medium))

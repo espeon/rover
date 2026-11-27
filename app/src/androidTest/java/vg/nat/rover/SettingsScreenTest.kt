@@ -24,6 +24,36 @@ import org.junit.Test
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun searchOptionsAndStatusSettingsPersist() {
+        val file = File.createTempFile("rover-settings-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        file.delete()
+        try {
+            val repository = AppConfigRepository(file)
+            compose.setContent {
+                val settings by repository.state.collectAsState()
+                SettingsScreen(settings, emptyList(), repository::updateSetting, {}, { _, _ -> }, {}, repository::updateFont, {}, {})
+            }
+            compose.onNodeWithText("Drawer").performClick()
+            compose.onNodeWithText("Search").performClick()
+            compose.onNodeWithText("Include hidden apps").performClick()
+            compose.onNodeWithText("Position").performClick()
+            compose.onNodeWithText("Bottom").performClick()
+            compose.onNodeWithText("‹ Settings").performClick()
+            compose.onNodeWithText("‹ Settings").performClick()
+            compose.onNodeWithText("Status line").performClick()
+            compose.onNodeWithText("Show status line").performClick()
+            compose.onNodeWithText("Battery").performClick()
+            val restored = AppConfigRepository(file).state.value
+            assertEquals(true, restored.search.includeHidden)
+            assertEquals("bottom", restored.search.position)
+            assertEquals(true, restored.status.enabled)
+            assertEquals(listOf("clock", "date"), restored.status.items)
+        } finally {
+            file.delete()
+            File(file.parentFile, "${file.name}.bak").delete()
+        }
+    }
+
     @Test fun backgroundFitAndBoostSettingsPersist() {
         val file = File.createTempFile("rover-settings-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
         file.delete()

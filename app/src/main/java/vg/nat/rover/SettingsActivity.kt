@@ -18,7 +18,9 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 
 class SettingsActivity : ComponentActivity() {
     private val config by lazy { (application as RoverApplication).config }
@@ -93,13 +96,14 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setDecorFitsSystemWindows(false)
         fontTarget = savedInstanceState?.getString("fontTarget")?.let { value -> TextElement.entries.firstOrNull { it.key == value } }
         overridePendingTransition(0, 0)
         setContent {
             val settings by config.state.collectAsState()
             val palette = remember(settings.background, settings.foreground, settings.accent, settings.pressedFeedback) { settings.palette() }
-            CompositionLocalProvider(LocalPalette provides palette, LocalIndication provides NoIndication) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            CompositionLocalProvider(LocalPalette provides palette, LocalIndication provides NoIndication, LocalCursorBlinkEnabled provides false) {
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
                     SettingsScreen(settings, apps, { key, value ->
                         try { config.updateSetting(key, value) } catch (_: java.io.IOException) { error = "Unable to save changes" }
                     }, { key ->
